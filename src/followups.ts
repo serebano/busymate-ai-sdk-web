@@ -132,3 +132,130 @@ export async function fetchUnread(origin: string, assistant: string, token: stri
     if (timer) clearTimeout(timer);
   }
 }
+
+const BADGE_CSS = (scope: string): string => {
+  const b = `[data-bmai-web="${scope}"]>button [data-bmai-badge]`;
+  return `${b}{position:absolute;top:-6px;right:-4px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:#dc2626;color:#fff;font:700 12px/20px ui-sans-serif,system-ui,sans-serif;text-align:center}${b}[hidden]{display:none}`;
+};
+
+export interface FollowupsHost {
+  readonly assistant: string;
+  readonly origin: string;
+  readonly scope: string;
+  readonly nonce: string | undefined;
+  readonly ariaLabel: string;
+  /** The launcher button, when there is one. */
+  button(): HTMLButtonElement | null;
+  consentPending(): boolean;
+  /** Is a floating panel open right now? */
+  panelOpen(): boolean;
+  /** Ask the frame to show the conversation (host → frame). */
+  postOpen(): void;
+  /** The unread value changed. */
+  changed(value: BusymateUnread): void;
+}
+
+export interface Followups {
+  readonly value: BusymateUnread;
+  readonly token: string | null;
+  /** A `support.chat.v1.*` message from the frame (already origin/window checked). */
+  frame(type: string, data: Record<string, unknown>): void;
+  refresh(): Promise<BusymateUnread>;
+  /** The launcher button exists (or was replaced): draw the badge on it. */
+  attach(): void;
+  /** Extra badge count while an opener is up. */
+  setOpenerBadge(n: number): void;
+  /** The panel opened: ask the frame to show the newest message, clear the count and the badge. */
+  opened(): void;
+  persistToken(): void;
+  /** Sign-out: forget the token and the count. */
+  reset(): void;
+  dispose(): void;
+}
+
+export function createFollowups(host: FollowupsHost): Followups {
+  const store = new FollowupToken(host.assistant);
+  let value: BusymateUnread = NO_UNREAD;
+  let openerBadge = 0;
+  let badge: HTMLSpanElement | null = null;
+  let style: HTMLStyleElement | null = null;
+  let alive = true;
+
+  function render(): void {
+    const button = host.button();
+    if (!button) return;
+    if (!badge || badge.parentNode !== button) {
+      badge = document.createElement("span");
+      badge.setAttribute("data-bmai-badge", "");
+      badge.setAttribute("aria-hidden", "true");
+      button.appendChild(badge);
+      if (!style) {
+        style = document.createElement("style");
+        if (host.nonce) style.nonce = host.nonce;
+        style.textContent = BADGE_CSS(host.scope);
+        document.head.appendChild(style);
+      }
+    }
+    const n = Math.max(value.count, openerBadge);
+    const text = badgeText(n);
+    badge.hidden = text === null;
+    badge.textContent = text ?? "";
+    button.setAttribute("aria-label", n > 0 ? `${host.ariaLabel}, ${n} unread` : host.ariaLabel);
+  }
+
+  function apply(next: BusymateUnread): void {
+    if (next.count === value.count && next.preview === value.preview && next.at?.getTime() === value.at?.getTime()) return;
+    value = next;
+    render();
+    host.changed(next);
+  }
+
+  return {
+    get value() {
+      return value;
+    },
+    get token() {
+      return store.value;
+    },
+    frame(type, data) {
+      if (type === UNREAD_TYPE) {
+        const next = parseUnread(data);
+        if (next) apply(next);
+      } else if (type === VISITOR_IDENTITY_TYPE && isVisitorToken(data.v)) {
+        // The host → frame sign-in offer of the same name carries no `v`: not ours.
+        store.set(String(data.v), !host.consentPending());
+      }
+    },
+    async refresh() {
+      const token = store.value;
+      if (!token) return value;
+      const answer = await fetchUnread(host.origin, host.assistant, token);
+      // An open panel marks everything seen: a count that raced it is stale.
+      if (answer && alive && !(host.panelOpen() && answer.count > 0)) apply(answer);
+      return value;
+    },
+    attach: render,
+    setOpenerBadge(n) {
+      openerBadge = n;
+      render();
+    },
+    opened() {
+      if (value.count > 0) host.postOpen();
+      openerBadge = 0;
+      apply(NO_UNREAD);
+      render();
+    },
+    persistToken: () => store.persist(),
+    reset() {
+      store.clear();
+      openerBadge = 0;
+      apply(NO_UNREAD);
+      render();
+    },
+    dispose() {
+      alive = false;
+      badge?.remove();
+      style?.remove();
+    },
+  };
+}

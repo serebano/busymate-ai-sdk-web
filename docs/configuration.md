@@ -24,7 +24,7 @@ Creating a chat validates the options and touches no DOM (safe during SSR). Call
 | `nonce` | CSP nonce for the one `<style>` element the SDK adds. |
 | `openers` | `true` or `{ enabled, ui, caps, dismissLabel }`: turn on [Openers](openers.md). Off by default: no request, no timer, no state. |
 | `screen` | The first screen key for Openers; later `setScreen(key)`. |
-| `unread` | Default `true`: remember the chat's visitor token and ask `/api/chat/unread` at mount and when the tab becomes visible ([unread](unread.md)). `false` only follows the open chat. |
+| `unread` | `true` turns on [unread follow-ups](unread.md): the launcher badge, the chat's visitor token and an `/api/chat/unread` request at mount and when the tab becomes visible. Off by default; Openers turns it on (`false` skips the automatic request). |
 | `identityBudgetMs` | How long your provider may take before the chat is told to continue (default 1500, never past the chat's own deadline). A late identity still upgrades the chat in place. |
 
 ## The handle

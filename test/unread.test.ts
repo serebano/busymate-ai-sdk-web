@@ -31,15 +31,23 @@ afterEach(() => {
 const unreadCalls = () => calls.filter((c) => c.url.includes("/api/chat/unread"));
 const badge = () => document.querySelector("[data-bmai-badge]") as HTMLElement;
 
-function mounted(options: Parameters<typeof createBusymateChat>[0] = { assistant: "acme" }) {
+/** The follow-ups chunk is lazy: wait for it (and its first refresh) after mount. */
+async function settle(): Promise<void> {
+  await vi.dynamicImportSettled();
+  await flush(30);
+}
+
+async function mounted(options: Parameters<typeof createBusymateChat>[0] = { assistant: "acme", unread: true }) {
   chat = createBusymateChat(options);
   chat.mount();
-  return fakeFrame();
+  const frame = fakeFrame();
+  await settle();
+  return frame;
 }
 
 describe("unread from the chat frame", () => {
-  it("reads count, preview and time, drives the badge and the event, and clears on n:0", () => {
-    const frame = mounted();
+  it("reads count, preview and time, drives the badge and the event, and clears on n:0", async () => {
+    const frame = await mounted();
     const seen: number[] = [];
     chat!.onUnread((u) => seen.push(u.count));
     expect(chat!.unread.count).toBe(0);
@@ -59,8 +67,8 @@ describe("unread from the chat frame", () => {
     expect(seen).toEqual([0, 3, 150, 0]);
   });
 
-  it("drops malformed unread messages and ones from another window or origin", () => {
-    const frame = mounted();
+  it("drops malformed unread messages and ones from another window or origin", async () => {
+    const frame = await mounted();
     for (const bad of [{ n: -1 }, { n: 1.5 }, { n: "3" }, { n: 2, t: 5 }, { n: 2, at: "not a date" }, { n: 2, at: "x".repeat(41) }, { n: 2000000 }]) {
       frame.say({ type: "support.chat.v1.unread", ...bad });
     }
@@ -70,8 +78,8 @@ describe("unread from the chat frame", () => {
     expect(parseUnread({ n: 2, t: "a".repeat(200) })!.preview).toHaveLength(80);
   });
 
-  it("keeps the visitor token first-party under bm_v:<assistant>, only a valid one", () => {
-    const frame = mounted();
+  it("keeps the visitor token first-party under bm_v:<assistant>, only a valid one", async () => {
+    const frame = await mounted();
     frame.say({ type: "support.chat.v1.identity", v: "short" });
     frame.say({ type: "support.chat.v1.identity", token: "x", nonce: "y" });
     expect(localStorage.getItem("bm_v:acme")).toBeNull();
@@ -79,8 +87,8 @@ describe("unread from the chat frame", () => {
     expect(localStorage.getItem("bm_v:acme")).toBe(TOKEN);
   });
 
-  it("holds the token in memory until consent is released", () => {
-    const frame = mounted({ assistant: "acme", consent: "wait" });
+  it("holds the token in memory until consent is released", async () => {
+    const frame = await mounted({ assistant: "acme", unread: true, consent: "wait" });
     frame.say({ type: "support.chat.v1.identity", v: TOKEN });
     expect(localStorage.getItem("bm_v:acme")).toBeNull();
     chat!.releaseConsent();
@@ -88,9 +96,30 @@ describe("unread from the chat frame", () => {
   });
 });
 
+describe("off by default: nothing loads", () => {
+  it("without `unread: true` or `openers` the unread chunk never loads, the badge never draws and frame messages are ignored", async () => {
+    localStorage.setItem("bm_v:acme", TOKEN);
+    const frame = await mounted({ assistant: "acme" });
+    frame.say({ type: "support.chat.v1.unread", n: 3 });
+    frame.say({ type: "support.chat.v1.identity", v: "bv1.CCCCCCCCCCCCCCCC.DDDDDDDDDDDDDDDD" });
+    await settle();
+    expect(unreadCalls()).toHaveLength(0);
+    expect(chat!.unread.count).toBe(0);
+    expect(document.querySelector("[data-bmai-badge]")).toBeNull();
+    expect(localStorage.getItem("bm_v:acme")).toBe(TOKEN);
+  });
+
+  it("refreshUnread() still works on demand", async () => {
+    localStorage.setItem("bm_v:acme", TOKEN);
+    unreadAnswer = () => new Response(JSON.stringify({ n: 4 }), { status: 200 });
+    await mounted({ assistant: "acme" });
+    expect((await chat!.refreshUnread()).count).toBe(4);
+  });
+});
+
 describe("refreshUnread", () => {
   it("does nothing without a token", async () => {
-    mounted();
+    await mounted();
     await flush();
     expect(unreadCalls()).toHaveLength(0);
     expect((await chat!.refreshUnread()).count).toBe(0);
@@ -99,7 +128,7 @@ describe("refreshUnread", () => {
   it("asks POST /api/chat/unread at mount with the stored token: text/plain, no cookies, simple request", async () => {
     localStorage.setItem("bm_v:acme", TOKEN);
     unreadAnswer = () => new Response(JSON.stringify({ n: 2, t: "Hello again", at: "2026-11-29T10:00:00Z" }), { status: 200 });
-    mounted();
+    await mounted();
     await vi.waitFor(() => expect(chat!.unread.count).toBe(2));
     const call = unreadCalls()[0]!;
     expect(call.url).toBe(`${ORIGIN}/api/chat/unread`);
@@ -113,7 +142,7 @@ describe("refreshUnread", () => {
 
   it("204 means nothing unread; any other status or a network error keeps what is known", async () => {
     localStorage.setItem("bm_v:acme", TOKEN);
-    const frame = mounted({ assistant: "acme", unread: false });
+    const frame = await mounted({ assistant: "acme", unread: false, openers: true });
     frame.say({ type: "support.chat.v1.unread", n: 5 });
     unreadAnswer = () => new Response("nope", { status: 500 });
     expect((await chat!.refreshUnread()).count).toBe(5);
@@ -129,14 +158,14 @@ describe("refreshUnread", () => {
 
   it("unread:false skips the automatic refresh", async () => {
     localStorage.setItem("bm_v:acme", TOKEN);
-    mounted({ assistant: "acme", unread: false });
+    await mounted({ assistant: "acme", unread: false, openers: true });
     await flush();
     expect(unreadCalls()).toHaveLength(0);
   });
 
   it("refreshes when the tab becomes visible", async () => {
     localStorage.setItem("bm_v:acme", TOKEN);
-    mounted();
+    await mounted();
     await flush();
     const before = unreadCalls().length;
     document.dispatchEvent(new Event("visibilitychange"));
@@ -146,8 +175,8 @@ describe("refreshUnread", () => {
 });
 
 describe("opening with unread", () => {
-  it("asks the frame to show the conversation (exact origin) and clears the badge", () => {
-    const frame = mounted();
+  it("asks the frame to show the conversation (exact origin) and clears the badge", async () => {
+    const frame = await mounted();
     frame.say({ type: "busymate.ai.v1.ready", visitorKind: "anonymous" });
     frame.say({ type: "support.chat.v1.unread", n: 2, t: "Hi" });
     chat!.open();
@@ -158,8 +187,8 @@ describe("opening with unread", () => {
     expect(badge().hidden).toBe(true);
   });
 
-  it("sends no open when nothing is unread", () => {
-    const frame = mounted();
+  it("sends no open when nothing is unread", async () => {
+    const frame = await mounted();
     frame.say({ type: "busymate.ai.v1.ready", visitorKind: "anonymous" });
     chat!.open();
     expect(frame.sent("support.chat.v1.open")).toHaveLength(0);
@@ -167,8 +196,8 @@ describe("opening with unread", () => {
 });
 
 describe("signedOut", () => {
-  it("forgets the token and the count", () => {
-    const frame = mounted();
+  it("forgets the token and the count", async () => {
+    const frame = await mounted();
     frame.say({ type: "support.chat.v1.identity", v: TOKEN });
     frame.say({ type: "support.chat.v1.unread", n: 2 });
     chat!.signedOut();

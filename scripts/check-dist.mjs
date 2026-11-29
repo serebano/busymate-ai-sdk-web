@@ -25,13 +25,11 @@ for (const [name, mod] of [["esm", esm], ["cjs", cjs]]) {
   const chat = mod.createBusymateChat({ assistant: "acme" });
   if (chat.mount() !== false) fail(`${name} mount() must be a no-op without a DOM`);
 }
-// Openers is lazy: the entry imports its engine and UI on demand from sibling files.
+// Follow-ups and Openers are lazy: the entry imports one sibling chunk on demand.
 for (const [file, entry] of [["dist/index.js", "esm"], ["dist/index.cjs", "cjs"]]) {
   const text = readFileSync(new URL(file, root), "utf8");
-  for (const chunk of ["openers.js", "openers-ui.js"]) {
-    if (!text.includes(`import('./${chunk}')`) && !text.includes(`import("./${chunk}")`)) fail(`${entry} must lazy-import ./${chunk}`);
-    readFileSync(new URL("dist/" + chunk, root));
-  }
+  if (!text.includes("import('./features.js')") && !text.includes('import("./features.js")')) fail(`${entry} must lazy-import ./features.js`);
+  readFileSync(new URL("dist/features.js", root));
 }
 const esmKeys = Object.keys(esm).sort().join(",");
 const cjsKeys = Object.keys(cjs).sort().join(",");
@@ -44,6 +42,15 @@ vm.createContext(sandbox);
 vm.runInContext(iife, sandbox);
 const globals = Object.keys(sandbox).filter((k) => !["console", "window"].includes(k));
 if (globals.join(",") !== "BusymateAIWeb") fail(`the script-tag build defines unexpected globals: ${globals.join(",")}`);
+if (/createOpenersEngine|createFollowups|api\/openers/.test(iife)) fail("the script-tag build must not inline Openers or unread (they live in the .openers.iife.js file)");
 if (sandbox.BusymateAIWeb.SDK_VERSION !== pkg.version) fail("iife version mismatch");
 if (Object.keys(sandbox.BusymateAIWeb).sort().join(",") !== esmKeys) fail("iife exports differ from esm");
+// The lazy file for the script-tag build defines nothing global until it is loaded, then only BusymateAIWebLazy.
+const lazy = readFileSync(new URL("dist/busymate-ai-web.openers.iife.js", root), "utf8");
+const lazyBox = { console };
+lazyBox.window = lazyBox;
+vm.createContext(lazyBox);
+vm.runInContext(lazy, lazyBox);
+const lazyGlobals = Object.keys(lazyBox).filter((k) => !["console", "window"].includes(k));
+if (lazyGlobals.join(",") !== "BusymateAIWebLazy" || typeof lazyBox.BusymateAIWebLazy.createFeatures !== "function") fail(`the lazy file defines unexpected globals: ${lazyGlobals.join(",")}`);
 console.log(`check-dist: ${pkg.name} ${pkg.version} ok (esm, cjs, iife; ${Object.keys(esm).length} exports, 0 runtime deps)`);
