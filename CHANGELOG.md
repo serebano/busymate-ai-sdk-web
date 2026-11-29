@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Openers** (off by default): a short proactive message with quick replies on the screen the visitor is on. `createBusymateChat({ openers: true })`, `setScreen(key)`, `onOpener(cb)`, `reportOpener(event, replyIndex?)`, and a ready-made launcher (bubbles, chips, badge, dismiss) in launcher mode. Surface `sdk_web`; the page key is the screen. Client-side caps (1 per visit, 3 per week, 7 quiet days after a dismiss), follow-ups win, `shown` / `tapped` / `replied` / `dismissed` events with `variant_id`, and the chat opens seeded with `opener=<id>.<render>` (and `reply=<index>`). With Openers off there is no request, timer or state. The engine and the UI are lazy chunks (`dist/openers.js`, `dist/openers-ui.js`) that the ESM/CJS entry imports on demand; the script-tag build carries them inline. See `docs/openers.md`.
+- **Unread API** (matches the iOS and Android SDKs): `unread`, `onUnread(cb)`, `refreshUnread()`, an `unread` event, and a count badge on the launcher. The chat's `support.chat.v1.unread` and `support.chat.v1.identity` messages are read from the pinned frame; the visitor token is kept in `localStorage` under `bm_v:<assistant>` (the hosted loader's key), `POST /api/chat/unread` runs at mount and when the tab becomes visible, and opening the panel sends `support.chat.v1.open`. `signedOut()` clears the token and the count. `unread: false` turns the automatic refresh off.
+- No change to `CONTRACT-v1.md`, `contract.json` or `src/wire.ts` (byte-identical to 0.3.x); the follow-ups strings live in `src/followups.ts`.
+
 ## 0.3.3
 
 - License: the package is now MIT (was UNLICENSED). Adds a `LICENSE` file and `"license": "MIT"` in `package.json`. No SDK code or wire change.

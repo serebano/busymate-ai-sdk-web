@@ -25,6 +25,14 @@ for (const [name, mod] of [["esm", esm], ["cjs", cjs]]) {
   const chat = mod.createBusymateChat({ assistant: "acme" });
   if (chat.mount() !== false) fail(`${name} mount() must be a no-op without a DOM`);
 }
+// Openers is lazy: the entry imports its engine and UI on demand from sibling files.
+for (const [file, entry] of [["dist/index.js", "esm"], ["dist/index.cjs", "cjs"]]) {
+  const text = readFileSync(new URL(file, root), "utf8");
+  for (const chunk of ["openers.js", "openers-ui.js"]) {
+    if (!text.includes(`import('./${chunk}')`) && !text.includes(`import("./${chunk}")`)) fail(`${entry} must lazy-import ./${chunk}`);
+    readFileSync(new URL("dist/" + chunk, root));
+  }
+}
 const esmKeys = Object.keys(esm).sort().join(",");
 const cjsKeys = Object.keys(cjs).sort().join(",");
 if (esmKeys !== cjsKeys) fail(`esm and cjs exports differ:\n${esmKeys}\n${cjsKeys}`);

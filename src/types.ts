@@ -62,6 +62,60 @@ export interface LauncherOptions {
   readonly side?: DockSide;
 }
 
+/** What waits unread for this person in the workspace's chat (follow-ups included). */
+export interface BusymateUnread {
+  /** Unread messages from the assistant. 0 = nothing unread. */
+  readonly count: number;
+  /** The first sentence of the newest unread message (at most 80 characters, links removed). May be empty. */
+  readonly preview: string;
+  /** When the newest unread message was sent, when known. */
+  readonly at: Date | null;
+}
+
+/** When an opener may show on its screen: `delay` seconds after the screen, `scroll` percent scrolled, or `exit` (pointer leaves through the top). */
+export interface OpenerTrigger {
+  readonly kind: "delay" | "scroll" | "exit";
+  /** Seconds (delay) or percent (scroll), 0 to 60. */
+  readonly value: number;
+}
+
+/** A short proactive message the assistant offers on a screen, with quick replies. */
+export interface BusymateOpener {
+  readonly id: string;
+  readonly render: string;
+  /** The experiment variant, when the server sent one. */
+  readonly variantId: string | null;
+  /** One to three message bubbles. */
+  readonly messages: readonly string[];
+  /** Zero to four quick replies. */
+  readonly quickReplies: readonly string[];
+  readonly trigger: OpenerTrigger;
+  /** The screen key (`setScreen`) this opener was fetched for. */
+  readonly screen: string;
+}
+
+export type OpenerEventName = "shown" | "tapped" | "replied" | "dismissed";
+
+/** Client-side frequency caps for openers. Persisted in this browser. */
+export interface OpenerCaps {
+  /** Openers shown per browser session (tab visit). Default 1. */
+  readonly perVisit?: number;
+  /** Openers shown per rolling 7 days. Default 3. */
+  readonly perWeek?: number;
+  /** Quiet days after the visitor dismisses one. Default 7. */
+  readonly quietDaysAfterDismiss?: number;
+}
+
+export interface OpenersOptions {
+  /** `false` turns it off. Passing the object turns it on. */
+  readonly enabled?: boolean;
+  /** Default true in launcher mode: draw the ready-made bubbles. false: use `onOpener()` and `reportOpener()` with your own UI. */
+  readonly ui?: boolean;
+  readonly caps?: OpenerCaps;
+  /** Accessible name of the dismiss button. Default "Dismiss". */
+  readonly dismissLabel?: string;
+}
+
 export interface BusymateChatOptions {
   /** Your assistant slug (Console › Integration). */
   readonly assistant: string;
@@ -110,6 +164,12 @@ export interface BusymateChatOptions {
   readonly onNavigate?: (href: string) => boolean | void;
   /** CSP nonce for the SDK's `<style>` element. */
   readonly nonce?: string;
+  /** `true` or an options object turns on Openers (see docs/openers.md). Off by default: no request, no timer, no state. */
+  readonly openers?: boolean | OpenersOptions;
+  /** The first screen key for Openers (see `setScreen()`). */
+  readonly screen?: string;
+  /** Default true: remember the chat's visitor token and ask `/api/chat/unread` at mount and when the tab becomes visible. `false` only listens to the open chat. */
+  readonly unread?: boolean;
   /** Milliseconds your provider may take before the frame is told to continue anonymous (the late answer still upgrades in place). Default 1500. */
   readonly identityBudgetMs?: number;
 }
@@ -162,7 +222,7 @@ export interface ReadyEvent {
   readonly displayClaims?: Readonly<Record<string, unknown>>;
 }
 
-export type OpenSource = "api" | "launcher" | "frame" | "escape" | "restore" | "navigate";
+export type OpenSource = "api" | "opener" | "launcher" | "frame" | "escape" | "restore" | "navigate";
 
 export interface WireMessageEvent {
   /** The wire type, for example `busymate.ai.v1.navigate`. */
@@ -188,6 +248,9 @@ export interface BusymateChatEvents {
   signInRequest: { readonly url: string };
   sessionEnded: { readonly sessionId?: string };
   error: ErrorEvent;
+  unread: BusymateUnread;
+  /** The opener to show, or null when there is none (or it was hidden). */
+  opener: BusymateOpener | null;
 }
 
 export type BusymateChatEventName = keyof BusymateChatEvents;
@@ -270,6 +333,30 @@ export interface BusymateChat {
   readonly linkStatus: LinkStatus;
   /** Subscribe to link status; called immediately with the current value. Returns unsubscribe. */
   onLinkStatus(listener: (status: LinkStatus) => void): () => void;
+
+  /** What waits unread now. */
+  readonly unread: BusymateUnread;
+  /** Subscribe to the unread value; called immediately with the current one. Returns unsubscribe. */
+  onUnread(listener: (unread: BusymateUnread) => void): () => void;
+  /** Ask `POST /api/chat/unread` now (needs the visitor token the chat handed over). Resolves the latest value. */
+  refreshUnread(): Promise<BusymateUnread>;
+
+  /**
+   * The screen the visitor is on (a route or page key). Trims, keeps `[A-Za-z0-9 _./:-]` up to 120
+   * characters (anything else becomes "" = no opener). A no-op when unchanged; hides an opener of the
+   * previous screen that was not opened. Does nothing while Openers is off.
+   */
+  setScreen(key: string | null): void;
+  /** The opener to show now, or null. */
+  readonly opener: BusymateOpener | null;
+  /** Subscribe to the opener; called immediately with the current value (null = nothing to show). Returns unsubscribe. */
+  onOpener(listener: (opener: BusymateOpener | null) => void): () => void;
+  /**
+   * For your own opener UI: report what the visitor did. `shown` once drawn (counts toward the caps),
+   * `tapped` / `replied` (with the 0-based reply index) open the chat seeded with the opener,
+   * `dismissed` starts the quiet period. Each event once per opener; false when ignored.
+   */
+  reportOpener(event: OpenerEventName, replyIndex?: number): boolean;
 
   /** Promote the durable visitor token once your consent manager allows it. */
   releaseConsent(): void;

@@ -22,6 +22,9 @@ Creating a chat validates the options and touches no DOM (safe during SSR). Call
 | `onSignInRequest(url)` | The chat's "Sign in" asked to send the visitor to your login. Return `true` when you handled it (for example a modal, then `identityChanged()`). Default: navigate this tab to the `https` URL with `return_to` set to this page. |
 | `onNavigate(href)` | A reply linked to a page on your own origin. Return `true` when your router handled it. Default: `history.pushState` + `popstate` + a `busymate:hostnavigate` window event, then a normal navigation if nothing changed within 300 ms. On phones the panel closes first. |
 | `nonce` | CSP nonce for the one `<style>` element the SDK adds. |
+| `openers` | `true` or `{ enabled, ui, caps, dismissLabel }`: turn on [Openers](openers.md). Off by default: no request, no timer, no state. |
+| `screen` | The first screen key for Openers; later `setScreen(key)`. |
+| `unread` | Default `true`: remember the chat's visitor token and ask `/api/chat/unread` at mount and when the tab becomes visible ([unread](unread.md)). `false` only follows the open chat. |
 | `identityBudgetMs` | How long your provider may take before the chat is told to continue (default 1500, never past the chat's own deadline). A late identity still upgrades the chat in place. |
 
 ## The handle
@@ -38,6 +41,8 @@ Creating a chat validates the options and touches no DOM (safe during SSR). Call
 | `logout(reason?)` | `signed_out` (default) or `expired`: the chat drops the identity, ends the session and clears the previous transcript. |
 | `switchAccount(next?)` | Withdraw (`switched`) then link `next` or a fresh provider answer. |
 | `linkStatus` / `onLinkStatus(fn)` | Current [link status](events.md#link-status); the listener is called at once and on every change. Returns unsubscribe. |
+| `unread` / `onUnread(fn)` / `refreshUnread()` | [Unread follow-ups](unread.md): `{ count, preview, at }`, a subscription (called at once, returns unsubscribe) and a server refresh. |
+| `setScreen(key)` / `opener` / `onOpener(fn)` / `reportOpener(event, index?)` | [Openers](openers.md). |
 | `releaseConsent()` | Persist the visitor token once your consent manager allows. |
 | `on(name, fn)` / `off(name, fn)` | [Typed events](events.md). `on` returns unsubscribe. |
 | `frameUrl()` | The frame URL without its fragment (for support tickets). |

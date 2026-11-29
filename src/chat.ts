@@ -6,6 +6,7 @@ import { chatStyles } from "./styles.js";
 import { SDK_VERSION } from "./version.js";
 import { loadPageTools, type PageToolsRuntime } from "./pagetools.js";
 import { VisitorToken, consumeReturnIdentity } from "./visitor.js";
+import { FollowupToken, NO_UNREAD, OPEN_TYPE, UNREAD_TYPE, VISITOR_IDENTITY_TYPE, badgeText, fetchUnread, isVisitorToken, parseUnread } from "./followups.js";
 import {
   ASSISTANT_SLUG,
   BRIDGE_MARKER,
@@ -35,11 +36,17 @@ import type {
   BusymateChatEvents,
   BusymateChatOptions,
   BusymateIdentity,
+  BusymateOpener,
+  BusymateUnread,
   ChatMode,
   IdentityProvider,
   LinkStatus,
   OpenSource,
+  OpenerEventName,
+  OpenersOptions,
 } from "./types.js";
+import type { OpenerUi } from "./openers-ui.js";
+import type { OpenersEngine } from "./openers.js";
 
 type Message = Record<string, unknown> & { type: string };
 
@@ -56,6 +63,12 @@ const RESIZE_VIEWPORT_FRACTION = 0.92;
 const KEYBOARD_MIN_PX = 80;
 
 let scopeSeq = 0;
+
+/** `openers: true | {…}` → settings; undefined = Openers is off (no request, no timer, no state). */
+function resolveOpeners(value: boolean | OpenersOptions | undefined): OpenersOptions | null {
+  if (value === true) return {};
+  return value && typeof value === "object" && value.enabled !== false ? value : null;
+}
 
 function accessibleName(visible: string, descriptive?: string): string {
   if (descriptive && descriptive.toLowerCase().includes(visible.toLowerCase())) return descriptive;
@@ -91,6 +104,8 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   const side = options.launcher?.side === "left" ? "left" : "right";
   const preflight = options.preflight !== false;
   const floating = mode !== "inline";
+  const openersConfig = resolveOpeners(options.openers);
+  const builtInOpenerUi = !!openersConfig && openersConfig.ui !== false && mode === "launcher";
 
   // ── state ────────────────────────────────────────────────────────────────
   let mounted = false;
@@ -113,6 +128,18 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   let lastLocalePin: Message | null = null;
   let postedKeyboardInset = -1;
   const cleanups: Array<() => void> = [];
+  let badge: HTMLSpanElement | null = null;
+  let followToken: FollowupToken | null = null;
+  let unread: BusymateUnread = NO_UNREAD;
+  let openerBadge = 0;
+  let keepBadgeOnHide = false;
+  let currentOpener: BusymateOpener | null = null;
+  let rawScreen: unknown = options.screen ?? "";
+  let engine: OpenersEngine | null = null;
+  let engineLoading = false;
+  let ui: OpenerUi | null = null;
+  let returning = false;
+  let seed: { id: string; render: string; reply?: number } | null = null;
 
   const link = new IdentityLink({
     provider: options.getIdentity ?? null,
@@ -156,6 +183,12 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     url.searchParams.set("page", location.pathname);
     if (options.locale) url.searchParams.set("locale", options.locale);
     if (fresh) url.searchParams.set("instance", randomId(9));
+    if (seed) {
+      // The opener the visitor tapped, consumed once.
+      url.searchParams.set("opener", seed.id + "." + seed.render);
+      if (seed.reply !== undefined) url.searchParams.set("reply", String(seed.reply));
+      seed = null;
+    }
     const fragment = new URLSearchParams();
     if (visitor) fragment.set(FRAGMENT.visitor, visitor.value);
     if (identity) {
@@ -272,6 +305,13 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     }
     if (next === open) return;
     open = next;
+    if (next) {
+      if (unread.count > 0) postToFrame({ type: OPEN_TYPE });
+      engine?.consume();
+      openerBadge = 0;
+      applyUnread(NO_UNREAD);
+      renderBadge();
+    }
     if (next && !consentPending) visitor?.persist();
     if (panel) panel.hidden = !next;
     if (layer) {
@@ -297,6 +337,10 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       }
     }
     emitter.emit(next ? "open" : "close", { source });
+    if (!next) {
+      void refreshUnread();
+      engine?.recheck();
+    }
   }
 
   // ── embed preflight and the silent-frame watchdog ────────────────────────
@@ -466,6 +510,15 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       case FRAME_MESSAGE.sessionEnded:
         emitter.emit("sessionEnded", typeof data.sessionId === "string" ? { sessionId: data.sessionId } : {});
         return;
+      case UNREAD_TYPE: {
+        const next = parseUnread(data);
+        if (next) applyUnread(next);
+        return;
+      }
+      case VISITOR_IDENTITY_TYPE:
+        // The host → frame sign-in offer of the same name carries no `v`: not ours.
+        if (isVisitorToken(data.v)) tokenStore()?.set(String(data.v), !consentPending);
+        return;
       case FRAME_MESSAGE.pipPrepare:
         // The floating window needs the hosted loader's helper; this SDK version declines it.
         postNow({ type: HOST_MESSAGE.pipReady, ok: false, reason: "blocked" });
@@ -473,6 +526,111 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       default:
         return;
     }
+  }
+
+  // ── follow-ups: unread count and badge ───────────────────────────────────
+  function tokenStore(): FollowupToken | null {
+    return (followToken ??= hasDom() ? new FollowupToken(assistant) : null);
+  }
+
+  function renderBadge(): void {
+    if (!button || !badge) return;
+    const text = badgeText(Math.max(unread.count, openerBadge));
+    badge.hidden = text === null;
+    badge.textContent = text ?? "";
+    const n = Math.max(unread.count, openerBadge);
+    button.setAttribute("aria-label", n > 0 ? `${ariaLabel}, ${n} unread` : ariaLabel);
+  }
+
+  function applyUnread(next: BusymateUnread): void {
+    if (next.count === unread.count && next.preview === unread.preview && next.at?.getTime() === unread.at?.getTime()) return;
+    unread = next;
+    renderBadge();
+    emitter.emit("unread", next);
+    if (next.count === 0) engine?.recheck();
+  }
+
+  function refreshUnread(): Promise<BusymateUnread> {
+    const token = tokenStore()?.value;
+    if (!token || !mounted) return Promise.resolve(unread);
+    return fetchUnread(origin!, assistant, token).then((answer) => {
+      // An open panel marks everything seen: a count that raced it is stale.
+      if (answer && mounted && !(open && floating && answer.count > 0)) applyUnread(answer);
+      return unread;
+    });
+  }
+
+  function resetFollowups(): void {
+    tokenStore()?.clear();
+    engine?.consume();
+    openerBadge = 0;
+    applyUnread(NO_UNREAD);
+    renderBadge();
+  }
+
+  // ── openers ──────────────────────────────────────────────────────────────
+  function openerLocale(): string {
+    const pinned = lastLocalePin && typeof lastLocalePin.locale === "string" ? lastLocalePin.locale : null;
+    const tag = pinned ?? options.locale ?? (typeof navigator !== "undefined" ? navigator.language : "") ?? "";
+    return LOCALE_TAG.test(tag) ? tag : "en";
+  }
+
+  function onOpenerChanged(opener: BusymateOpener | null): void {
+    currentOpener = opener;
+    if (opener) openerBadge = opener.messages.length;
+    else if (keepBadgeOnHide) keepBadgeOnHide = false;
+    else openerBadge = 0;
+    renderBadge();
+    emitter.emit("opener", opener);
+    if (!opener) {
+      ui?.hide();
+      return;
+    }
+    if (!builtInOpenerUi || !layer) return;
+    void import("./openers-ui.js").then((module) => {
+      if (!mounted || !layer || currentOpener !== opener) return;
+      ui ??= module.mountOpenerUi(layer, scope, openersConfig?.dismissLabel || "Dismiss", options.nonce, {
+        tap: () => void chat.reportOpener("tapped"),
+        reply: (index) => void chat.reportOpener("replied", index),
+        dismiss: () => void chat.reportOpener("dismissed"),
+        drawn: () => void chat.reportOpener("shown"),
+      });
+      ui.show(opener);
+    });
+  }
+
+  function openFromOpener(opener: BusymateOpener, reply?: number): void {
+    seed = reply === undefined ? { id: opener.id, render: opener.render } : { id: opener.id, render: opener.render, reply };
+    // A frame that has not spoken yet is pointed at the seeded URL; a live conversation is left alone.
+    if (mounted && iframe && !frameSpoke) {
+      link.frameReplaced();
+      loadFrame(null, false);
+    } else seed = null;
+    if (mode === "inline") return;
+    if (!mounted) return;
+    setOpen(true, "opener");
+  }
+
+  function startOpeners(): void {
+    if (!openersConfig || engine || engineLoading || !mounted) return;
+    engineLoading = true;
+    void import("./openers.js").then((module) => {
+      engineLoading = false;
+      if (!mounted) return;
+      engine = module.createOpenersEngine({
+        assistant,
+        origin: origin!,
+        sdkVersion: SDK_VERSION,
+        caps: openersConfig.caps,
+        locale: openerLocale,
+        returning: () => returning,
+        token: () => (consentPending ? null : (tokenStore()?.value ?? null)),
+        held: () => unread.count > 0 || (floating && open) || mode === "inline",
+        changed: onOpenerChanged,
+        openChat: openFromOpener,
+      });
+      engine.setScreen(rawScreen);
+    });
   }
 
   // ── mount / unmount ──────────────────────────────────────────────────────
@@ -491,6 +649,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (!document.body) return false;
     mounted = true;
     visitor = new VisitorToken(assistant);
+    returning = visitor.isPersisted;
     const returned = consumeReturnIdentity();
 
     style = document.createElement("style");
@@ -527,6 +686,11 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
         button.textContent = label;
         button.setAttribute("aria-label", ariaLabel);
         button.setAttribute("aria-expanded", "false");
+        badge = document.createElement("span");
+        badge.setAttribute("data-bmai-badge", "");
+        badge.setAttribute("aria-hidden", "true");
+        badge.hidden = true;
+        button.appendChild(badge);
         button.addEventListener("click", () => setOpen(!open, "launcher"));
         layer.appendChild(button);
       }
@@ -550,6 +714,13 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       host!.appendChild(iframe);
     }
     listen(window, "message", onMessage);
+    if (options.unread !== false) {
+      listen(document, "visibilitychange", () => {
+        if (document.visibilityState === "visible" && !(floating && open)) void refreshUnread();
+      });
+      void refreshUnread();
+    }
+    startOpeners();
 
     if (returned) link.setLaunchIdentity(returned);
     link.frameReplaced();
@@ -569,6 +740,16 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     for (const cleanup of cleanups.splice(0)) cleanup();
     if (silentTimer) clearTimeout(silentTimer);
     silentTimer = null;
+    engine?.dispose();
+    engine = null;
+    engineLoading = false;
+    ui?.destroy();
+    ui = null;
+    currentOpener = null;
+    openerBadge = 0;
+    unread = NO_UNREAD;
+    seed = null;
+    badge = null;
     layer?.remove();
     if (!floating) iframe?.remove();
     style?.remove();
@@ -634,17 +815,60 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     setIdentityProvider(provider: IdentityProvider | null, account?: (() => string | null | undefined) | null): void {
       link.setProvider(provider, account);
     },
+    get unread(): BusymateUnread {
+      return unread;
+    },
+    onUnread(listener: (value: BusymateUnread) => void): () => void {
+      const off = emitter.on("unread", listener);
+      try {
+        listener(unread);
+      } catch (error) {
+        if (typeof console !== "undefined") console.error("[busymate-ai-web] unread listener threw", error);
+      }
+      return off;
+    },
+    refreshUnread,
+    setScreen(key: string | null): void {
+      if (!openersConfig) return;
+      rawScreen = key ?? "";
+      engine?.setScreen(rawScreen);
+    },
+    get opener(): BusymateOpener | null {
+      return currentOpener;
+    },
+    onOpener(listener: (opener: BusymateOpener | null) => void): () => void {
+      const off = emitter.on("opener", listener);
+      try {
+        listener(currentOpener);
+      } catch (error) {
+        if (typeof console !== "undefined") console.error("[busymate-ai-web] opener listener threw", error);
+      }
+      return off;
+    },
+    reportOpener(event: OpenerEventName, replyIndex?: number): boolean {
+      if (!engine) return false;
+      if (event === "dismissed") keepBadgeOnHide = true;
+      const ok = engine.report(event, replyIndex);
+      if (!ok) keepBadgeOnHide = false;
+      return ok;
+    },
     identify(identity: BusymateIdentity): boolean {
       // Before mount, the identity rides the frame URL's fragment at launch.
       return mounted ? link.identify(identity) : link.setLaunchIdentity(identity);
     },
     setUser(identity: BusymateIdentity | null): boolean {
-      return identity === null ? link.logout("signed_out") : chat.identify(identity);
+      return identity === null ? chat.signedOut("signed_out") : chat.identify(identity);
     },
     identityChanged: () => link.changed(),
-    signedOut: (reason?: RevokeReason) => link.logout(reason),
-    logout: (reason?: RevokeReason) => link.logout(reason),
-    switchAccount: (next?: BusymateIdentity | null) => link.switchAccount(next),
+    signedOut: (reason?: RevokeReason) => {
+      resetFollowups();
+      return link.logout(reason);
+    },
+    logout: (reason?: RevokeReason) => chat.signedOut(reason),
+    switchAccount: (next?: BusymateIdentity | null) => {
+      resetFollowups();
+      return link.switchAccount(next);
+    },
     refreshIdentity: () => link.changed(),
     registerPageTools: (tools, toolOptions) =>
       pageTools().then((runtime) => runtime.registerPageTools(tools, { ...toolOptions, exposedTo: [...new Set([origin, "https://busymate.ai", ...(toolOptions?.exposedTo ?? [])])] })),
@@ -665,6 +889,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     releaseConsent(): void {
       consentPending = false;
       visitor?.persist();
+      followToken?.persist();
     },
     on<K extends BusymateChatEventName>(name: K, listener: (event: BusymateChatEvents[K]) => void): () => void {
       return emitter.on(name, listener);
