@@ -65,7 +65,7 @@ The badge shows the larger of the unread count and the opener's message count wh
 
 ## Size
 
-Openers and unread are one lazy chunk (about 2.9 KB gzip, plus the engine 2.4 KB and the bubbles 1.2 KB when used). The ESM and CommonJS entry import it on demand, so a page that does not turn Openers on never downloads it; bundlers split it automatically. The script-tag build stays small and, only when Openers or `unread: true` is on, loads `busymate-ai-web.openers.iife.js` from the same folder as the base file (same origin, same CSP nonce). Serve both files together; with the features off it adds no request and no global. In a CSP, `script-src` already covers it when it covers the base file.
+Openers and unread are one lazy chunk (about 3.8 KB gzip, plus the engine 2.4 KB and the bubbles 1.2 KB when used). The ESM and CommonJS entry import it on demand, so a page that does not turn Openers on never downloads it; bundlers split it automatically. The script-tag build stays small and, only when Openers or `unread: true` is on, loads `busymate-ai-web.openers.iife.js` from the same folder as the base file (same origin, same CSP nonce). Serve both files together; with the features off it adds no request and no global. In a CSP, `script-src` already covers it when it covers the base file.
 
 ## Notes for the Console
 

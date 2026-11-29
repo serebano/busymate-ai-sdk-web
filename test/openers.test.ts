@@ -356,6 +356,7 @@ describe("a follow-up wins", () => {
     chat = createBusymateChat({ assistant: "acme", openers: true });
     chat.mount();
     const frame = fakeFrame();
+    await settle();
     frame.say({ type: "support.chat.v1.unread", n: 2, t: "Following up" });
     chat.setScreen("home");
     await settle();

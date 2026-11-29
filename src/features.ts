@@ -2,11 +2,12 @@
 // chunk: the unread count and launcher badge, the Openers engine and its ready-made UI.
 // chat.ts loads it only when `unread: true` or `openers` is on; it never loads otherwise.
 import { createFollowups, type Followups } from "./followups.js";
-import { LOCALE_TAG } from "./wire.js";
+import { LOCALE_TAG, VISITOR_TOKEN, visitorKey } from "./wire.js";
+import { safeGet } from "./env.js";
 import { SDK_VERSION } from "./version.js";
 import type { OpenersEngine } from "./openers.js";
 import type { OpenerUi } from "./openers-ui.js";
-import type { BusymateOpener, BusymateUnread, ChatMode, OpenerEventName, OpenersOptions } from "./types.js";
+import type { BusymateChat, BusymateChatOptions, BusymateOpener, BusymateUnread, ChatMode, OpenerEventName, OpenersOptions } from "./types.js";
 
 export interface FeaturesHost {
   readonly assistant: string;
@@ -178,4 +179,128 @@ export function createFeatures(host: FeaturesHost): Features {
     },
   };
   return api;
+}
+
+const NONE: BusymateUnread = { count: 0, preview: "", at: null };
+
+/**
+ * Hooks the lazy features onto a chat handle from outside, through its public surface only:
+ * its events (`open`, `close`), its methods (wrapped) and its own DOM (found by its frame URL).
+ */
+export function attach(chat: BusymateChat, options: BusymateChatOptions, emit: (name: "unread" | "opener" | "error", value: unknown) => void, state: { screen: string }): void {
+  const openersOn = !!options.openers && (options.openers as OpenersOptions).enabled !== false;
+  const returning = VISITOR_TOKEN.test(safeGet(() => localStorage, visitorKey(chat.assistant)) ?? "");
+  let consent = options.consent === "wait";
+  let locale: string | undefined = options.locale;
+  let cur: Features | null = null;
+  let iframe: HTMLIFrameElement | null = null;
+  let spoke = false;
+  const handle = chat as unknown as Record<string, unknown>;
+
+  function onMessage(event: MessageEvent): void {
+    const data = event.data as Record<string, unknown> | null;
+    if (!cur || !iframe || event.source !== iframe.contentWindow || event.origin !== chat.origin || !data || typeof data.type !== "string") return;
+    spoke = true;
+    if (data.type === "support.chat.v1.unread" || data.type === "support.chat.v1.identity") cur.frame(data.type, data);
+  }
+
+  function start(): void {
+    const url = chat.frameUrl();
+    if (cur || !chat.mounted || !url) return;
+    const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url);
+    if (!frame) return;
+    iframe = frame;
+    spoke = false;
+    const layer = frame.closest<HTMLElement>("[data-bmai-web]");
+    const button = layer?.querySelector<HTMLButtonElement>(":scope > button") ?? null;
+    window.addEventListener("message", onMessage);
+    cur = createFeatures({
+      assistant: chat.assistant,
+      origin: chat.origin,
+      scope: layer?.getAttribute("data-bmai-web") ?? "",
+      nonce: options.nonce,
+      ariaLabel: button?.getAttribute("aria-label") ?? "",
+      mode: chat.mode,
+      openers: openersOn ? options.openers : undefined,
+      button: () => button,
+      layer: () => layer,
+      consentPending: () => consent,
+      panelOpen: () => chat.mode !== "inline" && chat.isOpen(),
+      locale: () => locale,
+      returning: () => returning,
+      autoRefresh: options.unread !== false,
+      post: (message) => iframe?.contentWindow?.postMessage(message, chat.origin),
+      emit,
+      openWith(params) {
+        // A frame that has not spoken yet is pointed at a URL carrying `params`; a live conversation is left alone.
+        if (iframe && !spoke) {
+          const next = new URL(iframe.src);
+          for (const key in params) next.searchParams.set(key, params[key]!);
+          iframe.src = next.href;
+        }
+        if (chat.mode !== "inline") chat.open();
+      },
+    });
+    cur.attach();
+    if (openersOn) cur.setScreen(state.screen);
+  }
+
+  function stop(): void {
+    window.removeEventListener("message", onMessage);
+    cur?.dispose();
+    cur = null;
+    iframe = null;
+  }
+
+  const wrap = (name: string, around: (original: (...args: unknown[]) => unknown, args: unknown[]) => unknown): void => {
+    const original = (handle[name] as (...args: unknown[]) => unknown).bind(chat);
+    handle[name] = (...args: unknown[]) => around(original, args);
+  };
+  wrap("mount", (original, args) => {
+    const result = original(...args);
+    start();
+    return result;
+  });
+  wrap("unmount", (original, args) => {
+    stop();
+    return original(...args);
+  });
+  for (const name of ["signedOut", "logout", "switchAccount"]) {
+    wrap(name, (original, args) => {
+      cur?.signedOut();
+      return original(...args);
+    });
+  }
+  wrap("setUser", (original, args) => {
+    if (args[0] === null) cur?.signedOut();
+    return original(...args);
+  });
+  wrap("releaseConsent", (original, args) => {
+    consent = false;
+    cur?.persistToken();
+    return original(...args);
+  });
+  wrap("setLocale", (original, args) => {
+    const ok = original(...args);
+    if (ok) locale = (args[0] as string | null) ?? undefined;
+    return ok;
+  });
+  chat.on("open", () => cur?.opened());
+  chat.on("close", () => cur?.closed());
+
+  Object.defineProperties(chat, {
+    unread: { get: () => cur?.unread ?? NONE, configurable: true, enumerable: true },
+    opener: { get: () => cur?.opener ?? null, configurable: true, enumerable: true },
+  });
+  Object.assign(chat, {
+    refreshUnread: () => (cur ? cur.refresh() : Promise.resolve(NONE)),
+    reportOpener: (event: OpenerEventName, index?: number) => cur?.report(event, index) ?? false,
+  });
+  if (openersOn) {
+    chat.setScreen = (key: string | null) => {
+      state.screen = key ?? "";
+      cur?.setScreen(state.screen);
+    };
+  }
+  start();
 }

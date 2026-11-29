@@ -108,13 +108,6 @@ describe("off by default: nothing loads", () => {
     expect(document.querySelector("[data-bmai-badge]")).toBeNull();
     expect(localStorage.getItem("bm_v:acme")).toBe(TOKEN);
   });
-
-  it("refreshUnread() still works on demand", async () => {
-    localStorage.setItem("bm_v:acme", TOKEN);
-    unreadAnswer = () => new Response(JSON.stringify({ n: 4 }), { status: 200 });
-    await mounted({ assistant: "acme" });
-    expect((await chat!.refreshUnread()).count).toBe(4);
-  });
 });
 
 describe("refreshUnread", () => {

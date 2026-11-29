@@ -4,9 +4,9 @@ import { IdentityLink, DEFAULT_IDENTITY_BUDGET_MS } from "./identity.js";
 import { defaultOrigin, parseExactOrigin } from "./origins.js";
 import { chatStyles } from "./styles.js";
 import { SDK_VERSION } from "./version.js";
+import { withFeatures } from "./lazy.js";
 import { loadPageTools, type PageToolsRuntime } from "./pagetools.js";
 import { VisitorToken, consumeReturnIdentity } from "./visitor.js";
-import { loadFeatures } from "./lazy.js";
 import {
   ASSISTANT_SLUG,
   BRIDGE_MARKER,
@@ -36,16 +36,11 @@ import type {
   BusymateChatEvents,
   BusymateChatOptions,
   BusymateIdentity,
-  BusymateOpener,
-  BusymateUnread,
   ChatMode,
   IdentityProvider,
   LinkStatus,
   OpenSource,
-  OpenerEventName,
-  OpenersOptions,
 } from "./types.js";
-import type { Features } from "./features.js";
 
 type Message = Record<string, unknown> & { type: string };
 
@@ -62,8 +57,6 @@ const RESIZE_VIEWPORT_FRACTION = 0.92;
 const KEYBOARD_MIN_PX = 80;
 
 let scopeSeq = 0;
-const NO_UNREAD: BusymateUnread = { count: 0, preview: "", at: null };
-
 
 function accessibleName(visible: string, descriptive?: string): string {
   if (descriptive && descriptive.toLowerCase().includes(visible.toLowerCase())) return descriptive;
@@ -99,7 +92,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   const side = options.launcher?.side === "left" ? "left" : "right";
   const preflight = options.preflight !== false;
   const floating = mode !== "inline";
-  const openersOn = !!options.openers && (options.openers as OpenersOptions).enabled !== false;
 
   // ── state ────────────────────────────────────────────────────────────────
   let mounted = false;
@@ -122,14 +114,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   let lastLocalePin: Message | null = null;
   let postedKeyboardInset = -1;
   const cleanups: Array<() => void> = [];
-  // Follow-ups and Openers live in one lazy chunk, loaded only with `unread: true` or `openers`.
-  const featuresWanted = options.unread === true || openersOn;
-  let features: Features | null = null;
-  let featuresLoading: Promise<Features | null> | null = null;
-  let backlog: Array<[string, Record<string, unknown>]> = [];
-  let rawScreen: unknown = options.screen ?? "";
-  let returning = false;
-  let seed: Record<string, string> | null = null;
 
   const link = new IdentityLink({
     provider: options.getIdentity ?? null,
@@ -173,9 +157,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     url.searchParams.set("page", location.pathname);
     if (options.locale) url.searchParams.set("locale", options.locale);
     if (fresh) url.searchParams.set("instance", randomId(9));
-    // Launch parameters a feature asked for (the opener the visitor tapped), consumed once.
-    for (const key in seed) url.searchParams.set(key, seed[key]!);
-    seed = null;
     const fragment = new URLSearchParams();
     if (visitor) fragment.set(FRAGMENT.visitor, visitor.value);
     if (identity) {
@@ -292,9 +273,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     }
     if (next === open) return;
     open = next;
-    if (next) {
-      features?.opened();
-    }
     if (next && !consentPending) visitor?.persist();
     if (panel) panel.hidden = !next;
     if (layer) {
@@ -320,9 +298,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       }
     }
     emitter.emit(next ? "open" : "close", { source });
-    if (!next) {
-      features?.closed();
-    }
   }
 
   // ── embed preflight and the silent-frame watchdog ────────────────────────
@@ -433,11 +408,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (!data || typeof data !== "object" || typeof data.type !== "string") return;
     frameSpoke = true;
     const type = data.type;
-    if (type === "support.chat.v1.unread" || type === "support.chat.v1.identity") {
-      if (features) features.frame(type, data);
-      else if (featuresWanted && backlog.length < 4) backlog.push([type, data]);
-      return;
-    }
     if (type.startsWith("busymate.") || isFrameMessageType(type)) emitter.emit("message", { type, data });
     switch (type) {
       case FRAME_MESSAGE.ready: {
@@ -506,56 +476,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     }
   }
 
-  // ── follow-ups and Openers (lazy) ─────────────────────────────────────────
-  /** Open the chat; a frame that has not spoken yet is pointed at a URL carrying `params` (once), a live conversation is left alone. */
-  function openWith(params: Record<string, string>): void {
-    if (mounted && iframe && !frameSpoke) {
-      seed = params;
-      link.frameReplaced();
-      loadFrame(null, false);
-    }
-    if (mounted && mode !== "inline") setOpen(true, "opener");
-  }
-
-  function ensureFeatures(): Promise<Features | null> {
-    if (features) return Promise.resolve(features);
-    if (!hasDom()) return Promise.resolve(null);
-    return (featuresLoading ??= loadFeatures().then(
-      (module) => {
-        featuresLoading = null;
-        if (!mounted) return null;
-        features = module.createFeatures({
-          assistant,
-          origin: origin!,
-          scope,
-          nonce: options.nonce,
-          ariaLabel,
-          mode,
-          openers: openersOn ? options.openers : undefined,
-          button: () => button,
-          layer: () => layer,
-          consentPending: () => consentPending,
-          panelOpen: () => floating && open,
-          locale: () => (lastLocalePin && typeof lastLocalePin.locale === "string" ? lastLocalePin.locale : options.locale),
-          returning: () => returning,
-          autoRefresh: options.unread !== false,
-          post: postToFrame,
-          emit: (name, value) => emitter.emit(name, value as never),
-          openWith,
-        });
-        features.attach();
-        if (openersOn) features.setScreen(rawScreen);
-        for (const [type, data] of backlog.splice(0)) features.frame(type, data);
-        return features;
-      },
-      (error) => {
-        featuresLoading = null;
-        emitter.emit("error", { code: "lazy_unavailable", message: String(error) });
-        return null;
-      },
-    ));
-  }
-
   // ── mount / unmount ──────────────────────────────────────────────────────
   function listen<K extends keyof WindowEventMap>(target: Window | Document | VisualViewport, name: K | string, fn: (event: never) => void): void {
     target.addEventListener(name, fn as EventListener);
@@ -572,7 +492,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (!document.body) return false;
     mounted = true;
     visitor = new VisitorToken(assistant);
-    returning = visitor.isPersisted;
     const returned = consumeReturnIdentity();
 
     style = document.createElement("style");
@@ -632,7 +551,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       host!.appendChild(iframe);
     }
     listen(window, "message", onMessage);
-    if (featuresWanted) void ensureFeatures();
 
     if (returned) link.setLaunchIdentity(returned);
     link.frameReplaced();
@@ -652,11 +570,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     for (const cleanup of cleanups.splice(0)) cleanup();
     if (silentTimer) clearTimeout(silentTimer);
     silentTimer = null;
-    features?.dispose();
-    features = null;
-    featuresLoading = null;
-    backlog = [];
-    seed = null;
     layer?.remove();
     if (!floating) iframe?.remove();
     style?.remove();
@@ -683,15 +596,8 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   let pageToolsRuntime: Promise<PageToolsRuntime> | null = null;
   const pageTools = (): Promise<PageToolsRuntime> => (pageToolsRuntime ??= loadPageTools(origin));
 
-  /** `on()` plus an immediate call with the current value (the `onLinkStatus` shape). */
-  function subscribe<K extends "unread" | "opener">(name: K, listener: (value: BusymateChatEvents[K]) => void, current: () => BusymateChatEvents[K]): () => void {
-    const off = emitter.on(name, listener);
-    listener(current());
-    return off;
-  }
-
   // ── public handle ────────────────────────────────────────────────────────
-  const chat: BusymateChat = {
+  const chat = {
     version: SDK_VERSION,
     contractVersion: CONTRACT_VERSION,
     origin,
@@ -729,40 +635,17 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     setIdentityProvider(provider: IdentityProvider | null, account?: (() => string | null | undefined) | null): void {
       link.setProvider(provider, account);
     },
-    get unread(): BusymateUnread {
-      return features?.unread ?? NO_UNREAD;
-    },
-    onUnread: (listener: (value: BusymateUnread) => void) => subscribe("unread", listener, () => chat.unread),
-    refreshUnread: () => ensureFeatures().then((f) => f?.refresh() ?? NO_UNREAD),
-    setScreen(key: string | null): void {
-      if (!openersOn) return;
-      rawScreen = key ?? "";
-      features?.setScreen(rawScreen);
-    },
-    get opener(): BusymateOpener | null {
-      return features?.opener ?? null;
-    },
-    onOpener: (listener: (opener: BusymateOpener | null) => void) => subscribe("opener", listener, () => chat.opener),
-    reportOpener(event: OpenerEventName, replyIndex?: number): boolean {
-      return features?.report(event, replyIndex) ?? false;
-    },
     identify(identity: BusymateIdentity): boolean {
       // Before mount, the identity rides the frame URL's fragment at launch.
       return mounted ? link.identify(identity) : link.setLaunchIdentity(identity);
     },
     setUser(identity: BusymateIdentity | null): boolean {
-      return identity === null ? chat.signedOut("signed_out") : chat.identify(identity);
+      return identity === null ? link.logout("signed_out") : chat.identify(identity);
     },
     identityChanged: () => link.changed(),
-    signedOut: (reason?: RevokeReason) => {
-      features?.signedOut();
-      return link.logout(reason);
-    },
-    logout: (reason?: RevokeReason) => chat.signedOut(reason),
-    switchAccount: (next?: BusymateIdentity | null) => {
-      features?.signedOut();
-      return link.switchAccount(next);
-    },
+    signedOut: (reason?: RevokeReason) => link.logout(reason),
+    logout: (reason?: RevokeReason) => link.logout(reason),
+    switchAccount: (next?: BusymateIdentity | null) => link.switchAccount(next),
     refreshIdentity: () => link.changed(),
     registerPageTools: (tools, toolOptions) =>
       pageTools().then((runtime) => runtime.registerPageTools(tools, { ...toolOptions, exposedTo: [...new Set([origin, "https://busymate.ai", ...(toolOptions?.exposedTo ?? [])])] })),
@@ -783,7 +666,6 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     releaseConsent(): void {
       consentPending = false;
       visitor?.persist();
-      features?.persistToken();
     },
     on<K extends BusymateChatEventName>(name: K, listener: (event: BusymateChatEvents[K]) => void): () => void {
       return emitter.on(name, listener);
@@ -797,7 +679,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       url.hash = "";
       return url.href;
     },
-  };
+  } as BusymateChat;
 
-  return chat;
+  return withFeatures(chat, options, emitter);
 }

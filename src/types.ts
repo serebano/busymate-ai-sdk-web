@@ -222,7 +222,7 @@ export interface ReadyEvent {
   readonly displayClaims?: Readonly<Record<string, unknown>>;
 }
 
-export type OpenSource = "api" | "opener" | "launcher" | "frame" | "escape" | "restore" | "navigate";
+export type OpenSource = "api" | "launcher" | "frame" | "escape" | "restore" | "navigate";
 
 export interface WireMessageEvent {
   /** The wire type, for example `busymate.ai.v1.navigate`. */
