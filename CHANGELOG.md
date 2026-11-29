@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- License: the package is now MIT (was UNLICENSED). Adds a `LICENSE` file and `"license": "MIT"` in `package.json`. No SDK code or wire change.
+
 ## 0.3.2
 
 - **Security: completes the ECO-01 fix.** `setIdentityProvider()` now starts a new identity generation too, so a result still minting from the replaced provider (or after the provider is set to `null`) is dropped instead of offered to the chat. New test: provider A delayed, `setIdentityProvider(B)` / `null`, A's token never reaches the chat. No wire change.

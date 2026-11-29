@@ -1,8 +1,8 @@
 {
   "name": "@busymate/ai-web",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Official versioned Busymate AI SDK for the web: embed, end-user identity linking, the busymate-ai-v1 bridge and typed events",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/serebano/busymate-ai-sdk-web.git"
@@ -30,6 +30,7 @@
   },
   "files": [
     "dist",
+    "LICENSE",
     "contract.json",
     "CONTRACT-v1.md",
     "CHANGELOG.md",
