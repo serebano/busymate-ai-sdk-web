@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createBusymateChat, type BusymateChat } from "../src/index.js";
+import type { BusymateChatWithFeatures as BusymateChat } from "../src/index.js";
+import { make } from "./make.js";
 import { parseUnread } from "../src/followups.js";
 import { ORIGIN, cleanup, fakeFrame, flush } from "./fakeFrame.js";
 
@@ -37,8 +38,8 @@ async function settle(): Promise<void> {
   await flush(30);
 }
 
-async function mounted(options: Parameters<typeof createBusymateChat>[0] = { assistant: "acme", unread: true }) {
-  chat = createBusymateChat(options);
+async function mounted(options: Parameters<typeof make>[0] = { assistant: "acme", unread: true }) {
+  chat = make(options);
   chat.mount();
   const frame = fakeFrame();
   await settle();

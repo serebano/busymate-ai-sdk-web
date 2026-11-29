@@ -10,19 +10,21 @@ An opener is a short message from your assistant, with up to four quick replies,
 
 ```ts
 import { createBusymateChat } from "@busymate/ai-web";
+import { attach } from "@busymate/ai-web/features";             // the optional features entry
 
-const chat = createBusymateChat({ assistant: "acme", openers: true }); // (1) on once Openers is enabled in Console
+const options = { assistant: "acme", openers: true };            // (1) on once Openers is enabled in Console
+const chat = attach(createBusymateChat(options), options);       // same options object for both
 chat.mount();
 
 chat.setScreen("pricing"); // (2) on every route change: the page key is the screen
 ```
 
-Single-page apps call `setScreen()` from their router. Server-rendered sites can pass `screen: "pricing"` to `createBusymateChat`. Keys are trimmed, at most 120 characters of `A-Z a-z 0-9 space _ . / : -`; anything else counts as "no screen" and shows no opener. Calling it again with the same key does nothing; a new key cancels the previous screen's pending opener and hides one that was shown but not opened.
+Single-page apps call `setScreen()` from their router. Server-rendered sites can pass `screen: "pricing"` in the options. Keys are trimmed, at most 120 characters of `A-Z a-z 0-9 space _ . / : -`; anything else counts as "no screen" and shows no opener. Calling it again with the same key does nothing; a new key cancels the previous screen's pending opener and hides one that was shown but not opened.
 
 ## Options
 
 ```ts
-createBusymateChat({
+const options = {
   assistant: "acme",
   openers: {
     enabled: true,                                     // false turns it off
@@ -31,7 +33,8 @@ createBusymateChat({
     dismissLabel: "Dismiss",                           // accessible name of the x button
   },
   screen: "home",                                      // first screen
-});
+};
+const chat = attach(createBusymateChat(options), options);
 ```
 
 The ready-made UI is drawn in `launcher` mode only. In `panel` mode the engine runs and `onOpener` fires, but nothing is drawn.
@@ -63,9 +66,27 @@ myClose.onclick = () => chat.reportOpener("dismissed");      // starts the quiet
 
 The badge shows the larger of the unread count and the opener's message count while the opener is up. After the visitor dismisses it the bubbles go and the badge stays until the chat opens.
 
-## Size
+## Size and loading
 
-Openers and unread are one lazy chunk (about 3.8 KB gzip, plus the engine 2.4 KB and the bubbles 1.2 KB when used). The ESM and CommonJS entry import it on demand, so a page that does not turn Openers on never downloads it; bundlers split it automatically. The script-tag build stays small and, only when Openers or `unread: true` is on, loads `busymate-ai-web.openers.iife.js` from the same folder as the base file (same origin, same CSP nonce). Serve both files together; with the features off it adds no request and no global. In a CSP, `script-src` already covers it when it covers the base file.
+Openers and unread are not part of the base package: `@busymate/ai-web` is byte-for-byte what it was without them. They live in the optional entry `@busymate/ai-web/features`; a page that never imports it pays nothing. The entry is about 4.0 KB gzip, and the engine (2.4 KB) and the bubbles (1.3 KB) are lazy chunks it imports only when Openers is on. To keep it off the critical path, load it yourself when you need it:
+
+```ts
+const { attach } = await import("@busymate/ai-web/features"); // bundlers split it into its own file
+```
+
+Script-tag users add one more tag next to the base file (it defines `window.BusymateAIWebFeatures`, nothing else):
+
+```html
+<script src="/vendor/busymate-ai-web-0.4.0.iife.js"></script>
+<script src="/vendor/busymate-ai-web-0.4.0.features.iife.js"></script>
+<script>
+  const options = { assistant: "acme", openers: true };
+  const chat = BusymateAIWebFeatures.attach(BusymateAIWeb.createBusymateChat(options), options);
+  chat.mount();
+</script>
+```
+
+`attach()` works through the chat's public surface (its events, methods and DOM). With `openers` and `unread` off it adds the members below as inert values and does nothing else. If a lazy chunk cannot load, the feature stays off silently.
 
 ## Notes for the Console
 

@@ -2,7 +2,7 @@
 // strings are the follow-ups contract, not the pinned v1 wire, so they live here
 // and `src/wire.ts` stays byte-identical to the shipped versions.
 import { safeGet, safeSet } from "./env.js";
-import type { BusymateUnread } from "./types.js";
+import type { BusymateUnread } from "./features-types.js";
 
 /** Frame → host: how many messages from the assistant wait unread. */
 export const UNREAD_TYPE = "support.chat.v1.unread" as const;

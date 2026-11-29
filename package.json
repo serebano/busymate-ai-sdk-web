@@ -24,7 +24,18 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./features": {
+      "import": {
+        "types": "./dist/features.d.ts",
+        "default": "./dist/features.js"
+      },
+      "require": {
+        "types": "./dist/features.d.cts",
+        "default": "./dist/features.cjs"
+      }
+    },
     "./iife": "./dist/busymate-ai-web.iife.js",
+    "./features/iife": "./dist/busymate-ai-web.features.iife.js",
     "./contract.json": "./contract.json",
     "./package.json": "./package.json"
   },

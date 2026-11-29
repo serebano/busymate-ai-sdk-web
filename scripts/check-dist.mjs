@@ -25,11 +25,9 @@ for (const [name, mod] of [["esm", esm], ["cjs", cjs]]) {
   const chat = mod.createBusymateChat({ assistant: "acme" });
   if (chat.mount() !== false) fail(`${name} mount() must be a no-op without a DOM`);
 }
-// Follow-ups and Openers are lazy: the entry imports one sibling chunk on demand.
-for (const [file, entry] of [["dist/index.js", "esm"], ["dist/index.cjs", "cjs"]]) {
-  const text = readFileSync(new URL(file, root), "utf8");
-  if (!text.includes("import('./features.js')") && !text.includes('import("./features.js")')) fail(`${entry} must lazy-import ./features.js`);
-  readFileSync(new URL("dist/features.js", root));
+// The base package contains nothing of unread or Openers (they are the optional features entry).
+for (const file of ["dist/index.js", "dist/index.cjs", "dist/busymate-ai-web.iife.js"]) {
+  if (/api\/openers|createOpenersEngine|support\.chat\.v1\.unread/.test(readFileSync(new URL(file, root), "utf8"))) fail(`${file} must not contain Openers or unread`);
 }
 const esmKeys = Object.keys(esm).sort().join(",");
 const cjsKeys = Object.keys(cjs).sort().join(",");
@@ -42,15 +40,18 @@ vm.createContext(sandbox);
 vm.runInContext(iife, sandbox);
 const globals = Object.keys(sandbox).filter((k) => !["console", "window"].includes(k));
 if (globals.join(",") !== "BusymateAIWeb") fail(`the script-tag build defines unexpected globals: ${globals.join(",")}`);
-if (/createOpenersEngine|createFollowups|api\/openers/.test(iife)) fail("the script-tag build must not inline Openers or unread (they live in the .openers.iife.js file)");
 if (sandbox.BusymateAIWeb.SDK_VERSION !== pkg.version) fail("iife version mismatch");
 if (Object.keys(sandbox.BusymateAIWeb).sort().join(",") !== esmKeys) fail("iife exports differ from esm");
-// The lazy file for the script-tag build defines nothing global until it is loaded, then only BusymateAIWebLazy.
-const lazy = readFileSync(new URL("dist/busymate-ai-web.openers.iife.js", root), "utf8");
-const lazyBox = { console };
-lazyBox.window = lazyBox;
-vm.createContext(lazyBox);
-vm.runInContext(lazy, lazyBox);
-const lazyGlobals = Object.keys(lazyBox).filter((k) => !["console", "window"].includes(k));
-if (lazyGlobals.join(",") !== "BusymateAIWebLazy" || typeof lazyBox.BusymateAIWebLazy.createFeatures !== "function") fail(`the lazy file defines unexpected globals: ${lazyGlobals.join(",")}`);
+// The features entry imports under plain Node (SSR) in both module systems and in the script-tag build.
+const featuresEsm = await import(new URL("dist/features.js", root).href);
+const featuresCjs = createRequire(import.meta.url)("../dist/features.cjs");
+for (const [name, mod] of [["esm", featuresEsm], ["cjs", featuresCjs]]) {
+  if (typeof mod.attach !== "function") fail(`features ${name} has no attach`);
+}
+const featuresBox = { console };
+featuresBox.window = featuresBox;
+vm.createContext(featuresBox);
+vm.runInContext(readFileSync(new URL("dist/busymate-ai-web.features.iife.js", root), "utf8"), featuresBox);
+const featureGlobals = Object.keys(featuresBox).filter((k) => !["console", "window"].includes(k));
+if (featureGlobals.join(",") !== "BusymateAIWebFeatures" || typeof featuresBox.BusymateAIWebFeatures.attach !== "function") fail(`the features script-tag build defines unexpected globals: ${featureGlobals.join(",")}`);
 console.log(`check-dist: ${pkg.name} ${pkg.version} ok (esm, cjs, iife; ${Object.keys(esm).length} exports, 0 runtime deps)`);

@@ -1,7 +1,7 @@
 // Openers engine. Loaded lazily by chat.ts, and only when `openers` is enabled,
 // so pages that do not use Openers never download or run any of it.
 import { safeGet, safeSet } from "./env.js";
-import type { BusymateOpener, OpenerCaps, OpenerEventName, OpenerTrigger } from "./types.js";
+import type { BusymateOpener, OpenerCaps, OpenerEventName, OpenerTrigger } from "./features-types.js";
 
 export const OPENERS_SURFACE = "sdk_web" as const;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;

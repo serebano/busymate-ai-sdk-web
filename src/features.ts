@@ -7,7 +7,9 @@ import { safeGet } from "./env.js";
 import { SDK_VERSION } from "./version.js";
 import type { OpenersEngine } from "./openers.js";
 import type { OpenerUi } from "./openers-ui.js";
-import type { BusymateChat, BusymateChatOptions, BusymateOpener, BusymateUnread, ChatMode, OpenerEventName, OpenersOptions } from "./types.js";
+import { Emitter } from "./emitter.js";
+import type { BusymateChat, BusymateChatOptions, ChatMode } from "./types.js";
+import type { BusymateChatWithFeatures, BusymateOpener, BusymateUnread, FeaturesOptions, OpenerEventName, OpenersOptions } from "./features-types.js";
 
 export interface FeaturesHost {
   readonly assistant: string;
@@ -187,7 +189,13 @@ const NONE: BusymateUnread = { count: 0, preview: "", at: null };
  * Hooks the lazy features onto a chat handle from outside, through its public surface only:
  * its events (`open`, `close`), its methods (wrapped) and its own DOM (found by its frame URL).
  */
-export function attach(chat: BusymateChat, options: BusymateChatOptions, emit: (name: "unread" | "opener" | "error", value: unknown) => void, state: { screen: string }): void {
+export function attach(chat: BusymateChat, options: BusymateChatOptions & FeaturesOptions): BusymateChatWithFeatures {
+  const state = { screen: options.screen ?? "" };
+  const events = new Emitter<{ unread: BusymateUnread; opener: BusymateOpener | null }>();
+  const emit = (name: "unread" | "opener" | "error", value: unknown): void => {
+    // A lazy-load failure of the engine or the UI is not reported: the feature just stays off.
+    if (name !== "error") events.emit(name, value as never);
+  };
   const openersOn = !!options.openers && (options.openers as OpenersOptions).enabled !== false;
   const returning = VISITOR_TOKEN.test(safeGet(() => localStorage, visitorKey(chat.assistant)) ?? "");
   let consent = options.consent === "wait";
@@ -206,7 +214,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions, emit: (
 
   function start(): void {
     const url = chat.frameUrl();
-    if (cur || !chat.mounted || !url) return;
+    if (cur || !chat.mounted || !url || !(openersOn || options.unread === true)) return;
     const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url);
     if (!frame) return;
     iframe = frame;
@@ -288,19 +296,26 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions, emit: (
   chat.on("open", () => cur?.opened());
   chat.on("close", () => cur?.closed());
 
+  const api = chat as BusymateChatWithFeatures;
   Object.defineProperties(chat, {
     unread: { get: () => cur?.unread ?? NONE, configurable: true, enumerable: true },
     opener: { get: () => cur?.opener ?? null, configurable: true, enumerable: true },
   });
+  const subscribe = <K extends "unread" | "opener">(name: K) => (listener: (value: never) => void): (() => void) => {
+    const off = events.on(name, listener as never);
+    listener(api[name] as never);
+    return off;
+  };
   Object.assign(chat, {
     refreshUnread: () => (cur ? cur.refresh() : Promise.resolve(NONE)),
     reportOpener: (event: OpenerEventName, index?: number) => cur?.report(event, index) ?? false,
-  });
-  if (openersOn) {
-    chat.setScreen = (key: string | null) => {
+    onUnread: subscribe("unread"),
+    onOpener: subscribe("opener"),
+    setScreen: (key: string | null) => {
       state.screen = key ?? "";
-      cur?.setScreen(state.screen);
-    };
-  }
+      if (openersOn) cur?.setScreen(state.screen);
+    },
+  });
   start();
+  return api;
 }

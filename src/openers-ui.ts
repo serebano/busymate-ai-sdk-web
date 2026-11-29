@@ -1,6 +1,6 @@
 // The ready-made Openers launcher: stacked message bubbles, quick-reply chips and a
 // dismiss button above the launcher. Loaded lazily, only when an opener is about to show.
-import type { BusymateOpener } from "./types.js";
+import type { BusymateOpener } from "./features-types.js";
 
 export interface OpenerUiHandlers {
   tap(): void;

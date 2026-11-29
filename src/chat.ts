@@ -4,7 +4,6 @@ import { IdentityLink, DEFAULT_IDENTITY_BUDGET_MS } from "./identity.js";
 import { defaultOrigin, parseExactOrigin } from "./origins.js";
 import { chatStyles } from "./styles.js";
 import { SDK_VERSION } from "./version.js";
-import { withFeatures } from "./lazy.js";
 import { loadPageTools, type PageToolsRuntime } from "./pagetools.js";
 import { VisitorToken, consumeReturnIdentity } from "./visitor.js";
 import {
@@ -597,7 +596,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   const pageTools = (): Promise<PageToolsRuntime> => (pageToolsRuntime ??= loadPageTools(origin));
 
   // ── public handle ────────────────────────────────────────────────────────
-  const chat = {
+  const chat: BusymateChat = {
     version: SDK_VERSION,
     contractVersion: CONTRACT_VERSION,
     origin,
@@ -679,7 +678,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       url.hash = "";
       return url.href;
     },
-  } as BusymateChat;
+  };
 
-  return withFeatures(chat, options, emitter);
+  return chat;
 }

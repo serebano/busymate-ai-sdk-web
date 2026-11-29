@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createBusymateChat, type BusymateChat, type BusymateOpener } from "../src/index.js";
+import type { BusymateChatWithFeatures as BusymateChat, BusymateOpener } from "../src/index.js";
+import { make } from "./make.js";
 import { normalizeScreen, parseOpener } from "../src/openers.js";
 import { ORIGIN, cleanup, fakeFrame, flush } from "./fakeFrame.js";
 
@@ -59,8 +60,8 @@ function reload(): void {
   chat = null;
 }
 
-async function start(options: Parameters<typeof createBusymateChat>[0] = { assistant: "acme", openers: true }, screen: string | null = "home") {
-  chat = createBusymateChat(options);
+async function start(options: Parameters<typeof make>[0] = { assistant: "acme", openers: true }, screen: string | null = "home") {
+  chat = make(options);
   chat.mount();
   const frame = fakeFrame();
   if (screen !== null) chat.setScreen(screen);
@@ -75,7 +76,7 @@ const badge = () => document.querySelector("[data-bmai-badge]") as HTMLElement;
 describe("off by default", () => {
   it("makes no request, no timer and no DOM work without the flag", async () => {
     const timers = vi.spyOn(globalThis, "setTimeout");
-    chat = createBusymateChat({ assistant: "acme" });
+    chat = make({ assistant: "acme" });
     chat.mount();
     chat.setScreen("home");
     chat.setScreen("pricing");
@@ -96,7 +97,7 @@ describe("off by default", () => {
   });
 
   it("does nothing before mount (server rendering) even when enabled", async () => {
-    chat = createBusymateChat({ assistant: "acme", openers: true });
+    chat = make({ assistant: "acme", openers: true });
     chat.setScreen("home");
     await settle();
     expect(calls).toHaveLength(0);
@@ -228,7 +229,7 @@ describe("showing the opener", () => {
   });
 
   it("onOpener is called at once and on every change; the unsubscribe works", async () => {
-    chat = createBusymateChat({ assistant: "acme", openers: true });
+    chat = make({ assistant: "acme", openers: true });
     const seen: Array<BusymateOpener | null> = [];
     const off = chat.onOpener((o) => seen.push(o));
     expect(seen).toEqual([null]);
@@ -353,7 +354,7 @@ describe("caps", () => {
 
 describe("a follow-up wins", () => {
   it("holds the opener while something is unread, keeps it, and shows it when unread clears", async () => {
-    chat = createBusymateChat({ assistant: "acme", openers: true });
+    chat = make({ assistant: "acme", openers: true });
     chat.mount();
     const frame = fakeFrame();
     await settle();

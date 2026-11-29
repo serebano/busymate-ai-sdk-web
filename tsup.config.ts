@@ -1,9 +1,8 @@
 import { defineConfig } from "tsup";
 
-// Openers (engine + UI) and follow-ups (unread) are lazy chunks. The ESM/CJS entry imports them
-// from sibling files on demand; the script-tag build loads one extra file instead (src/lazy.ts).
-const LAZY = ["./features.js"];
-
+// The base package (index) is exactly what it was: nothing of Openers or unread is in it.
+// The optional features entry (`@busymate/ai-web/features`) is built on its own, so the base
+// never imports a shared chunk from it.
 export default defineConfig([
   {
     // Bundlers and Node (SSR imports): ESM + CommonJS with types.
@@ -14,26 +13,9 @@ export default defineConfig([
     target: "es2020",
     outDir: "dist",
     treeshake: true,
-    define: { __IIFE__: "false" },
-    esbuildOptions(options) {
-      options.external = [...(options.external ?? []), ...LAZY];
-    },
   },
   {
-    // The lazy chunks, loaded on demand next to the entry.
-    entry: { features: "src/features.ts" },
-    // openers.js and openers-ui.js are imported by features.js and split into their own files
-    splitting: true,
-    format: ["esm"],
-    platform: "browser",
-    target: "es2020",
-    outDir: "dist",
-    minify: true,
-    treeshake: true,
-  },
-  {
-    // Script-tag users: one file that defines `window.BusymateAIWeb`. Openers and unread live in a
-    // second file (below) that it loads next to itself, from the same origin, only when a feature is on.
+    // Script-tag users: one self-contained file that defines `window.BusymateAIWeb`.
     entry: { "busymate-ai-web": "src/index.ts" },
     format: ["iife"],
     globalName: "BusymateAIWeb",
@@ -42,12 +24,23 @@ export default defineConfig([
     minify: true,
     outDir: "dist",
     outExtension: () => ({ js: ".iife.js" }),
-    define: { __IIFE__: "true" },
   },
   {
-    // The lazy chunks for the script-tag build: defines `window.BusymateAIWebLazy` only when loaded.
-    entry: { "busymate-ai-web.openers": "src/lazy-entry.ts" },
+    // Optional unread follow-ups and Openers. ESM splits the engine and the bubbles into lazy chunks.
+    entry: { features: "src/features.ts" },
+    format: ["esm", "cjs"],
+    dts: true,
+    platform: "browser",
+    target: "es2020",
+    outDir: "dist",
+    treeshake: true,
+    minify: true,
+  },
+  {
+    // The same for script-tag users: `window.BusymateAIWebFeatures`, loaded by its own <script> tag.
+    entry: { "busymate-ai-web.features": "src/features.ts" },
     format: ["iife"],
+    globalName: "BusymateAIWebFeatures",
     platform: "browser",
     target: "es2020",
     minify: true,
