@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BusymateChatWithFeatures as BusymateChat, BusymateOpener } from "../src/index.js";
 import { make } from "./make.js";
+import { visitorKey } from "../src/wire.js";
 import { normalizeScreen, parseOpener } from "../src/openers.js";
 import { ORIGIN, cleanup, fakeFrame, flush } from "./fakeFrame.js";
 
@@ -612,4 +613,53 @@ it("clears private text immediately when the host announces an account change", 
   expect(chat!.opener).toBeNull();
   await settle();
   expect(bubbles()).toEqual([]);
+});
+
+
+it("retries a pending reply when the lazy opener listener becomes ready after generic frame ready", async () => {
+  const frame = await start();
+  frame.say({ type: "busymate.ai.v1.ready" });
+  chips()[0]!.click();
+  const before = frame.sent("busymate.ai.v1.opener").length;
+  const originalUrl = frame.iframe.src;
+  frame.say({ type: "busymate.ai.v1.opener.ready" }, { origin: "https://other.example" });
+  frame.say({ type: "busymate.ai.v1.opener.ready" }, { source: window });
+  expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(before);
+  frame.say({ type: "busymate.ai.v1.opener.ready" });
+  expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(before + 1);
+  expect(frame.sent("busymate.ai.v1.opener").at(-1)).toMatchObject({ id: "op1", variant: "v1", reply: 0, p: "screen:home" });
+  expect(frame.iframe.src).toBe(originalUrl);
+  expect(eventBodies().map(event => event.e)).toEqual(["shown", "tapped"]);
+  void chat!.identityChanged();
+  await settle();
+  frame.say({ type: "busymate.ai.v1.opener.ready" });
+  expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(before + 1);
+});
+
+
+it("does not replay a pending seed after the frame rotates an existing visitor token", async () => {
+  localStorage.setItem(visitorKey("acme"), TOKEN);
+  const frame = await start();
+  chips()[0]!.click();
+  const sent = frame.sent("busymate.ai.v1.opener").length;
+  frame.say({ type: "support.chat.v1.identity", v: "bv1.CCCCCCCCCCCCCCCC.DDDDDDDDDDDDDDDD" });
+  await settle();
+  frame.say({ type: "busymate.ai.v1.opener.ready" });
+  expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(sent);
+});
+
+
+it("keeps a first-visit seed while the frame issues its initial visitor token", async () => {
+  const frame = await start();
+  chips()[0]!.click();
+  const sent = frame.sent("busymate.ai.v1.opener").length;
+  frame.say({ type: "support.chat.v1.identity", v: TOKEN });
+  await settle();
+  frame.say({ type: "busymate.ai.v1.opener.ready" });
+  expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(sent + 1);
+  expect(frame.sent("busymate.ai.v1.opener").at(-1)?.reply).toBe(0);
+  frame.say({ type: "support.chat.v1.identity", v: "bv1.CCCCCCCCCCCCCCCC.DDDDDDDDDDDDDDDD" });
+  await settle();
+  frame.say({ type: "busymate.ai.v1.opener.ready" });
+  expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(sent + 1);
 });

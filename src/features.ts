@@ -225,13 +225,18 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
   let cur: Features | null = null;
   let iframe: HTMLIFrameElement | null = null;
   let seed: Record<string, unknown> | null = null;
+  let seedVisitor: string | null = null;
   const sendSeed = (): void => { if (seed) iframe?.contentWindow?.postMessage(seed, chat.origin); };
   const handle = chat as unknown as Record<string, unknown>;
 
   function onMessage(event: MessageEvent): void {
     const data = event.data as Record<string, unknown> | null;
     if (!cur || !iframe || event.source !== iframe.contentWindow || event.origin !== chat.origin || !data || typeof data.type !== "string") return;
-    if (data.type === "busymate.ai.v1.ready") sendSeed();
+    if (data.type === "support.chat.v1.identity" && typeof data.v === "string" && VISITOR_TOKEN.test(data.v)) {
+      if (seedVisitor && VISITOR_TOKEN.test(seedVisitor) && data.v !== seedVisitor) seed = null;
+      seedVisitor = data.v;
+    }
+    if (data.type === "busymate.ai.v1.ready" || data.type === "busymate.ai.v1.opener.ready") sendSeed();
     if (data.type === "support.chat.v1.unread" || data.type === "support.chat.v1.identity") cur.frame(data.type, data);
   }
 
@@ -263,10 +268,12 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
       post: (message) => iframe?.contentWindow?.postMessage(message, chat.origin),
       emit,
       holdout(opener) {
+        seedVisitor = safeGet(() => localStorage, visitorKey(chat.assistant));
         seed = { type: "busymate.ai.v1.opener", a: chat.assistant, id: opener.id, variant: opener.variantId, held: 1, p: opener.screen.startsWith("/") || opener.screen.startsWith("screen:") ? opener.screen : "screen:" + opener.screen, s: "sdk_web", ...(opener.test ? { x: 1 } : {}) };
         sendSeed();
       },
       openWith(opener, reply) {
+        seedVisitor = safeGet(() => localStorage, visitorKey(chat.assistant));
         // The frame installs its listener before ready. Retry on ready without reloading a warm conversation.
         seed = { type: "busymate.ai.v1.opener", a: chat.assistant, id: opener.id,
           variant: opener.variantId, render: opener.render, reply: reply ?? -1, p: opener.screen.startsWith("/") || opener.screen.startsWith("screen:") ? opener.screen : "screen:" + opener.screen, s: "sdk_web",
@@ -302,12 +309,13 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
   });
   for (const name of ["signedOut", "logout", "switchAccount", "identityChanged", "refreshIdentity", "identify", "setIdentityProvider"]) {
     wrap(name, (original, args) => {
+      seed = null;
       cur?.signedOut();
       return original(...args);
     });
   }
   wrap("setUser", (original, args) => {
-    if (args[0] === null) cur?.signedOut();
+    if (args[0] === null) { seed = null; cur?.signedOut(); }
     return original(...args);
   });
   wrap("releaseConsent", (original, args) => {
