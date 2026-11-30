@@ -317,7 +317,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     if (ok) locale = (args[0] as string | null) ?? undefined;
     return ok;
   });
-  chat.on("open", () => cur?.opened());
+  chat.on("open", () => { if (cur?.opener) cur.report("tapped"); cur?.opened(); });
   chat.on("close", () => cur?.closed());
 
   const api = chat as BusymateChatWithFeatures;

@@ -416,11 +416,12 @@ describe("opening the chat from the opener", () => {
     expect(chat!.isOpen()).toBe(true);
   });
 
-  it("opening the launcher by hand consumes the opener without an event", async () => {
-    await start();
+  it("opening the launcher seeds the visible opener and records a tap", async () => {
+    const frame = await start();
     (document.querySelector("[data-bmai-web] > button") as HTMLElement).click();
     expect(chat!.opener).toBeNull();
-    expect(eventBodies().map((b) => b.e)).toEqual(["shown"]);
+    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "tapped"]);
+    expect(frame.sent("busymate.ai.v1.opener")).toContainEqual(expect.objectContaining({ id: "op1", reply: -1 }));
     expect(badge().hidden).toBe(true);
   });
 
