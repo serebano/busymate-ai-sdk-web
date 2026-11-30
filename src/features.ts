@@ -157,7 +157,11 @@ export function createFeatures(host: FeaturesHost): Features {
   }
 
   const api: Features = {
-    frame: fu.frame,
+    frame(type, data) {
+      const previous = fu.token;
+      fu.frame(type, data);
+      if (previous !== fu.token) engine?.identityChanged();
+    },
     refresh: fu.refresh,
     attach: fu.attach,
     persistToken: fu.persistToken,
@@ -184,7 +188,7 @@ export function createFeatures(host: FeaturesHost): Features {
     },
     signedOut() {
       fu.reset();
-      engine?.consume();
+      engine?.identityChanged();
     },
     opened() {
       engine?.consume();
