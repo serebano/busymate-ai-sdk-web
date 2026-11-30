@@ -31,6 +31,12 @@ export interface BusymateOpener {
   readonly trigger: OpenerTrigger;
   /** The screen key (`setScreen`) this opener was fetched for. */
   readonly screen: string;
+  /** Workspace limits from Console; used instead of SDK defaults. */
+  readonly caps?: OpenerCaps;
+  readonly followupsWin?: boolean;
+  readonly smallScreenBadgeOnly?: boolean;
+  /** Test impressions never enter the learning counters. */
+  readonly test?: boolean;
 }
 
 export type OpenerEventName = "shown" | "tapped" | "replied" | "dismissed";
@@ -53,6 +59,8 @@ export interface OpenersOptions {
   readonly caps?: OpenerCaps;
   /** Accessible name of the dismiss button. Default "Dismiss". */
   readonly dismissLabel?: string;
+  /** Opt into workspace Testing mode; impressions remain test traffic. */
+  readonly testing?: boolean;
 }
 
 /** The options `attach()` reads, next to the usual `BusymateChatOptions` (pass the same object to both). */

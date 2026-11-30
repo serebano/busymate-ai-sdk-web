@@ -13,6 +13,8 @@ const DAY_MS = 86_400_000;
 export const DEFAULT_CAPS: Required<OpenerCaps> = { perVisit: 1, perWeek: 3, quietDaysAfterDismiss: 7 };
 
 /** A screen key: trimmed, `[A-Za-z0-9 _./:-]`, at most 120 characters; anything else is "" (no opener). */
+export const pageKey = (screen: string): string => screen.startsWith("/") || screen.startsWith("screen:") ? screen : "screen:" + screen;
+
 export function normalizeScreen(key: unknown): string {
   if (typeof key !== "string") return "";
   const trimmed = key.trim();
@@ -53,7 +55,12 @@ export function parseOpener(body: unknown, screen: string): BusymateOpener | nul
   if (!t || typeof t !== "object" || (t.kind !== "delay" && t.kind !== "scroll" && t.kind !== "exit")) return null;
   if (typeof t.value !== "number" || !isFinite(t.value)) return null;
   const trigger: OpenerTrigger = { kind: t.kind, value: Math.min(60, Math.max(0, t.value)) };
-  return { id: o.id, render: o.render, variantId, messages, quickReplies, trigger, screen };
+  const c = o.caps && typeof o.caps === "object" ? o.caps as Record<string, unknown> : {};
+  return { id: o.id, render: o.render, variantId, messages, quickReplies, trigger, screen,
+    ...(o.caps ? { caps: { perVisit: count(c.per_visit, 1), perWeek: count(c.per_week, 3), quietDaysAfterDismiss: count(c.quiet_days, 7) },
+      followupsWin: c.followups_win !== false, smallScreenBadgeOnly: c.small_screen_badge_only === true } : {}),
+    ...(o.test === true ? { test: true } : {}),
+  };
 }
 
 interface Stored {
@@ -66,11 +73,12 @@ export interface OpenersHost {
   readonly origin: string;
   readonly sdkVersion: string;
   readonly caps: OpenerCaps | undefined;
+  readonly testing?: boolean;
   locale(): string;
   returning(): boolean;
   token(): string | null;
   /** True while an unread follow-up or the open chat wins over an opener. */
-  held(): boolean;
+  held(opener: BusymateOpener): boolean;
   /** The opener to show changed (null = hide). */
   changed(opener: BusymateOpener | null): void;
   /** The visitor tapped a bubble or a quick reply: open the chat seeded with this opener. */
@@ -104,6 +112,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
   let stored: Stored | null = null;
   let visitShown = 0;
   let screen = "";
+  let screenVisits = 1;
   let generation = 0;
   let abort: AbortController | null = null;
   let timeout: ReturnType<typeof setTimeout> | null = null;
@@ -136,24 +145,26 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     safeSet(() => sessionStorage, visitKey, String(visitShown));
   }
 
-  function capsAllow(): boolean {
+  function capsAllow(opener: BusymateOpener): boolean {
     const s = load();
     const now = Date.now();
-    const { perVisit, perWeek, quietDaysAfterDismiss } = caps;
+    const { perVisit, perWeek, quietDaysAfterDismiss } = { ...caps, ...opener.caps };
     if (visitShown >= perVisit) return false;
     if (s.shown.filter((t) => now - t < 7 * DAY_MS).length >= perWeek) return false;
     return !(s.dismissed && now - s.dismissed < quietDaysAfterDismiss * DAY_MS);
   }
 
-  function post(opener: BusymateOpener, event: OpenerEventName): void {
+  function post(opener: BusymateOpener, event: OpenerEventName, replyIndex?: number): void {
     if (typeof fetch !== "function") return;
     const body: Record<string, unknown> = { a: host.assistant, id: opener.id, render: opener.render };
     if (opener.variantId) body.variant_id = opener.variantId;
     const v = host.token();
     if (v) body.v = v;
     body.s = OPENERS_SURFACE;
-    body.p = opener.screen;
-    body.e = event;
+    body.p = pageKey(opener.screen);
+    body.e = event === "replied" ? "tapped" : event;
+    if (event === "replied" || event === "tapped") body.i = replyIndex ?? -1;
+    if (opener.test) body.x = 1;
     try {
       // Fire and forget: no retry, no cookies, the answer is ignored.
       fetch(host.origin + "/api/openers/v1/event", {
@@ -193,8 +204,8 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
   }
 
   function tryPresent(): void {
-    if (!pending || current || !fired || host.held()) return;
-    if (!capsAllow()) {
+    if (!pending || current || !fired || host.held(pending)) return;
+    if (!capsAllow(pending)) {
       pending = null;
       return;
     }
@@ -236,10 +247,12 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
   async function request(key: string, locale: string, cached: { etag: string; opener: BusymateOpener | null } | undefined, signal: AbortSignal | undefined): Promise<{ etag: string; opener: BusymateOpener | null } | null> {
     const url = new URL("/api/openers/v1", host.origin);
     url.searchParams.set("a", host.assistant);
-    url.searchParams.set("p", key);
+    url.searchParams.set("p", pageKey(key));
     url.searchParams.set("l", locale);
     url.searchParams.set("r", host.returning() ? "1" : "0");
     url.searchParams.set("s", OPENERS_SURFACE);
+    url.searchParams.set("n", String(screenVisits));
+    if (host.testing) url.searchParams.set("x", "1");
     const v = host.token();
     if (v) url.searchParams.set("v", v);
     const headers: Record<string, string> = {};
@@ -285,6 +298,11 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
       const key = normalizeScreen(raw);
       if (key === screen) return;
       screen = key;
+      if (key) {
+        const counterKey = "bm_opener_screen:" + host.assistant + ":" + pageKey(key);
+        screenVisits = Math.min(1000000, Math.max(0, Number(safeGet(() => sessionStorage, counterKey)) || 0) + 1);
+        safeSet(() => sessionStorage, counterKey, String(screenVisits));
+      }
       cancel();
       hide();
       if (key) void start(key);
@@ -306,7 +324,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
         s.dismissed = Date.now();
         save();
       }
-      post(opener, event);
+      post(opener, event, replyIndex);
       if (event === "dismissed") hide();
       else if (event === "tapped" || event === "replied") {
         current = null;

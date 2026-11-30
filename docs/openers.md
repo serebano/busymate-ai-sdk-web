@@ -61,8 +61,8 @@ myClose.onclick = () => chat.reportOpener("dismissed");      // starts the quiet
 2. `204`, anything malformed (bad ids, more than 3 messages or 4 replies, text over 280 / 60 characters, over 8 KB, an unknown trigger) or any failure means no opener, silently.
 3. The trigger decides when it shows: `delay` (seconds on the screen), `scroll` (percent scrolled, a passive listener only for that screen) or `exit` (the pointer leaves through the top of the page). Values run from 0 to 60.
 4. Caps and follow-ups are checked when it is about to show. While something is unread the opener is held back, not counted, and shows when the unread clears.
-5. Events are sent once each, fire and forget, to `POST {origin}/api/openers/v1/event` as `{ a, id, render, variant_id?, v?, s: "sdk_web", p, e }` with `e` one of `shown`, `tapped`, `replied`, `dismissed`.
-6. A tap or a reply opens the chat with `opener=<id>.<render>` (and `reply=<index>`) on its URL, once, so the conversation starts from the opener. A conversation that is already live is left as it is.
+5. Events are sent once each, fire and forget, to `POST {origin}/api/openers/v1/event` as `{ a, id, render, variant_id?, v?, s: "sdk_web", p, e }` with `e` one of `shown`, `tapped`, `dismissed`.
+6. A tap or a reply sends the opener through the exact-origin frame channel, repeated when the frame reports ready. The hosted chat deduplicates it; an already loaded conversation is never reloaded.
 
 The badge shows the larger of the unread count and the opener's message count while the opener is up. After the visitor dismisses it the bubbles go and the badge stays until the chat opens.
 
@@ -91,3 +91,12 @@ Script-tag users add one more tag next to the base file (it defines `window.Busy
 ## Notes for the Console
 
 The endpoint must answer cross-origin requests from your customers' sites (`Access-Control-Allow-Origin`, `OPTIONS` for the revalidation header `If-None-Match`, and `Access-Control-Expose-Headers: ETag`). Without the exposed `ETag` the SDK simply refetches instead of revalidating.
+
+## Console settings and test mode
+
+The SDK sends named screens as `screen:Plans`; a path such as `/pricing` stays a path. Use the corresponding key in Console targeting. Limits returned by the Console take precedence over SDK defaults, including the per-visit/week caps, quiet period, follow-up priority and small-screen badge-only setting.
+
+Quick replies send a `tapped` event with the reply index. The server records `replied` only after the chat accepts that reply. The selected variant, screen and test marker travel into the seeded chat, keeping Shown and Learning attached to the right opener. Test impressions do not update learning counters.
+Use `openers: { testing: true }` to preview a workspace in Testing mode.
+
+Screen transitions include `n`, the number of visits to that screen for this assistant. Repeating the current screen key or refreshing unread does not add a visit; call `setScreen` when navigation changes (including clearing it when leaving a screen). Web counts last for the tab session; native apps persist counts locally. This enables Console rules such as showing on the second visit.

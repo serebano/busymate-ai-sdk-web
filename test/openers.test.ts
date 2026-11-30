@@ -109,7 +109,7 @@ describe("the request", () => {
     await start({ assistant: "acme", locale: "de", openers: true }, " /products/42 ");
     const get = getCalls()[0]!;
     expect(get.url.origin).toBe(ORIGIN);
-    expect(Object.fromEntries(get.url.searchParams)).toEqual({ a: "acme", p: "/products/42", l: "de", r: "0", s: "sdk_web" });
+    expect(Object.fromEntries(get.url.searchParams)).toEqual({ a: "acme", p: "/products/42", l: "de", r: "0", s: "sdk_web", n: "1" });
     expect(get.init?.method).toBe("GET");
     expect(get.init?.credentials).toBe("omit");
     expect(get.init?.redirect).toBe("error");
@@ -151,7 +151,7 @@ describe("the request", () => {
 
   it("uses the screen option as the first screen", async () => {
     await start({ assistant: "acme", openers: true, screen: "pricing" }, null);
-    expect(getCalls()[0]!.url.searchParams.get("p")).toBe("pricing");
+    expect(getCalls()[0]!.url.searchParams.get("p")).toBe("screen:pricing");
   });
 });
 
@@ -202,7 +202,7 @@ describe("showing the opener", () => {
     expect(bubbles()).toEqual(["Hi there", "Need a hand?"]);
     expect(chips().map((c) => c.textContent)).toEqual(["Yes please", "No thanks"]);
     expect(badge().textContent).toBe("2");
-    expect(eventBodies()).toEqual([{ a: "acme", id: "op1", render: "r1", variant_id: "v1", s: "sdk_web", p: "home", e: "shown" }]);
+    expect(eventBodies()).toEqual([{ a: "acme", id: "op1", render: "r1", variant_id: "v1", s: "sdk_web", p: "screen:home", e: "shown" }]);
     const post = calls.find((c) => c.url.pathname === "/api/openers/v1/event")!;
     expect(post.init).toMatchObject({ method: "POST", credentials: "omit", redirect: "error", headers: { "Content-Type": "text/plain" } });
     expect(chat!.reportOpener("shown")).toBe(false);
@@ -256,7 +256,7 @@ describe("showing the opener", () => {
     await vi.advanceTimersByTimeAsync(6000);
     // the second screen got its own 5 s timer and fired; the first never did
     expect(chat!.opener?.screen).toBe("pricing");
-    expect(eventBodies().filter((b) => b.e === "shown").map((b) => b.p)).toEqual(["pricing"]);
+    expect(eventBodies().filter((b) => b.e === "shown").map((b) => b.p)).toEqual(["screen:pricing"]);
   });
 
   it("scroll: a passive listener, shows at the depth", async () => {
@@ -388,14 +388,14 @@ describe("the badge", () => {
 });
 
 describe("opening the chat from the opener", () => {
-  it("a bubble tap reports tapped, opens the chat seeded with opener=<id>.<render>, once", async () => {
-    await start();
+  it("a bubble tap reports tapped and sends the seed without reloading the frame", async () => {
+    const frame = await start();
     (document.querySelector("[data-bmai-openers] .b") as HTMLElement).click();
     expect(eventBodies().map((b) => b.e)).toEqual(["shown", "tapped"]);
     expect(chat!.isOpen()).toBe(true);
     const src = new URL(document.querySelector("iframe")!.src);
-    expect(src.searchParams.get("opener")).toBe("op1.r1");
-    expect(src.searchParams.has("reply")).toBe(false);
+    expect(src.searchParams.has("opener")).toBe(false);
+    expect(frame.sent("busymate.ai.v1.opener")[0]).toMatchObject({ id: "op1", variant: "v1", render: "r1", reply: -1, p: "screen:home" });
     expect(src.searchParams.get("channel")).toBe("embed");
     expect(chat!.opener).toBeNull();
     expect(bubbles()).toHaveLength(0);
@@ -405,13 +405,14 @@ describe("opening the chat from the opener", () => {
     expect(chat!.frameUrl()).not.toContain("opener=");
   });
 
-  it("a quick reply reports replied and seeds reply=<index> (0-based)", async () => {
-    await start();
+  it("a quick reply reports a tap and seeds the selected index for server-side reply recording", async () => {
+    const frame = await start();
     chips()[1]!.click();
-    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "replied"]);
+    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "tapped"]);
     const src = new URL(document.querySelector("iframe")!.src);
-    expect(src.searchParams.get("opener")).toBe("op1.r1");
-    expect(src.searchParams.get("reply")).toBe("1");
+    expect(src.searchParams.has("opener")).toBe(false);
+    expect(frame.sent("busymate.ai.v1.opener")[0]).toMatchObject({ reply: 1 });
+    expect(eventBodies()[1]).toMatchObject({ e: "tapped", i: 1 });
     expect(chat!.isOpen()).toBe(true);
   });
 
@@ -429,13 +430,16 @@ describe("opening the chat from the opener", () => {
     const before = document.querySelector("iframe")!.src;
     chips()[0]!.click();
     expect(document.querySelector("iframe")!.src).toBe(before);
-    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "replied"]);
+    expect(frame.sent("busymate.ai.v1.opener")[0]).toMatchObject({ reply: 0 });
+    frame.say({ type: "busymate.ai.v1.ready" });
+    expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(2);
+    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "tapped"]);
   });
 });
 
 describe("your own UI", () => {
   it("ui:false draws nothing; you report shown, and a reply index must exist", async () => {
-    await start({ assistant: "acme", openers: { ui: false } });
+    const frame = await start({ assistant: "acme", openers: { ui: false } });
     expect(chat!.opener?.id).toBe("op1");
     expect(document.querySelector("[data-bmai-openers]")).toBeNull();
     expect(eventBodies()).toHaveLength(0);
@@ -443,8 +447,8 @@ describe("your own UI", () => {
     expect(chat!.reportOpener("replied", 9)).toBe(false);
     expect(chat!.reportOpener("replied")).toBe(false);
     expect(chat!.reportOpener("replied", 0)).toBe(true);
-    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "replied"]);
-    expect(new URL(document.querySelector("iframe")!.src).searchParams.get("reply")).toBe("0");
+    expect(eventBodies().map((b) => b.e)).toEqual(["shown", "tapped"]);
+    expect(frame.sent("busymate.ai.v1.opener")[0]).toMatchObject({ reply: 0 });
   });
 
   it("panel mode keeps the engine but draws no launcher UI", async () => {
@@ -465,7 +469,7 @@ describe("etag cache", () => {
     chat!.setScreen("home");
     await settle();
     const revisit = getCalls()[2]!;
-    expect(revisit.url.searchParams.get("p")).toBe("home");
+    expect(revisit.url.searchParams.get("p")).toBe("screen:home");
     expect(revisit.init?.headers).toEqual({ "If-None-Match": '"e1"' });
     expect(chat!.opener?.id).toBe("op1");
   });
@@ -481,5 +485,38 @@ describe("cleanup", () => {
     expect(chat!.opener).toBeNull();
     expect(document.querySelector("[data-bmai-openers]")).toBeNull();
     expect(eventBodies()).toHaveLength(0);
+  });
+});
+
+ describe("Console settings", () => {
+  it("honours server caps rather than the SDK defaults", async () => {
+    opener = () => json({ ...PAYLOAD, caps: { per_visit: 0, per_week: 3, quiet_days: 7 } });
+    await start();
+    expect(chat!.opener).toBeNull();
+    expect(eventBodies()).toEqual([]);
+  });
+  it("propagates testing mode to the request, analytics and seed", async () => {
+    opener = () => json({ ...PAYLOAD, test: true });
+    const frame = await start({ assistant: "acme", openers: { testing: true } });
+    expect(getCalls()[0]!.url.searchParams.get("x")).toBe("1");
+    chips()[0]!.click();
+    expect(eventBodies().every((body) => body.x === 1)).toBe(true);
+    expect(frame.sent("busymate.ai.v1.opener")[0]).toMatchObject({ x: 1 });
+    expect(frame.posts.filter(([m]) => m.type === "busymate.ai.v1.opener").every(([, origin]) => origin === ORIGIN)).toBe(true);
+  });
+});
+
+
+describe("repeat screen targeting", () => {
+  it("counts actual screen transitions without counting refresh or duplicate setters", async () => {
+    opener = () => new Response(null, { status: 204 });
+    await start(undefined, "Plans");
+    expect(getCalls().at(-1)!.url.searchParams.get("n")).toBe("1");
+    chat!.setScreen("Plans");
+    await chat!.refreshUnread(); await settle();
+    expect(getCalls()).toHaveLength(1);
+    chat!.setScreen("Home"); await settle();
+    chat!.setScreen("Plans"); await settle();
+    expect(getCalls().at(-1)!.url.searchParams.get("n")).toBe("2");
   });
 });

@@ -34,7 +34,7 @@ export interface FeaturesHost {
   /** `unread`, `opener` and `error` events. */
   emit(name: "unread" | "opener" | "error", value: unknown): void;
   /** Open the chat, adding these launch parameters to a frame URL that has not loaded yet. */
-  openWith(params: Record<string, string>): void;
+  openWith(opener: BusymateOpener, reply?: number): void;
 }
 
 export interface Features extends Pick<Followups, "frame" | "refresh" | "attach" | "persistToken" | "dispose"> {
@@ -97,6 +97,7 @@ export function createFeatures(host: FeaturesHost): Features {
     }
     const layer = host.layer();
     if (!builtIn || !layer) return;
+    if (opener.smallScreenBadgeOnly && window.innerWidth < 600) { ui?.hide(); void api.report("shown"); return; }
     import("./openers-ui.js").then(
       (module) => {
         const target = host.layer();
@@ -122,15 +123,16 @@ export function createFeatures(host: FeaturesHost): Features {
           origin: host.origin,
           sdkVersion: SDK_VERSION,
           caps: config.caps,
+          testing: config.testing,
           locale() {
             const tag = host.locale() ?? (typeof navigator !== "undefined" ? navigator.language : "");
             return LOCALE_TAG.test(tag) ? tag : "en";
           },
           returning: host.returning,
           token: () => (host.consentPending() ? null : fu.token),
-          held: () => fu.value.count > 0 || host.panelOpen() || host.mode === "inline",
+          held: (opener) => (opener.followupsWin !== false && fu.value.count > 0) || host.panelOpen() || host.mode === "inline" || host.consentPending(),
           changed,
-          openChat: (opener, reply) => host.openWith(reply === undefined ? { opener: opener.id + "." + opener.render } : { opener: opener.id + "." + opener.render, reply: String(reply) }),
+          openChat: host.openWith,
         });
         engine.setScreen(raw);
       },
@@ -202,13 +204,14 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
   let locale: string | undefined = options.locale;
   let cur: Features | null = null;
   let iframe: HTMLIFrameElement | null = null;
-  let spoke = false;
+  let seed: Record<string, unknown> | null = null;
+  const sendSeed = (): void => { if (seed) iframe?.contentWindow?.postMessage(seed, chat.origin); };
   const handle = chat as unknown as Record<string, unknown>;
 
   function onMessage(event: MessageEvent): void {
     const data = event.data as Record<string, unknown> | null;
     if (!cur || !iframe || event.source !== iframe.contentWindow || event.origin !== chat.origin || !data || typeof data.type !== "string") return;
-    spoke = true;
+    if (data.type === "busymate.ai.v1.ready") sendSeed();
     if (data.type === "support.chat.v1.unread" || data.type === "support.chat.v1.identity") cur.frame(data.type, data);
   }
 
@@ -218,7 +221,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url);
     if (!frame) return;
     iframe = frame;
-    spoke = false;
+    seed = null;
     const layer = frame.closest<HTMLElement>("[data-bmai-web]");
     const button = layer?.querySelector<HTMLButtonElement>(":scope > button") ?? null;
     window.addEventListener("message", onMessage);
@@ -239,14 +242,13 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
       autoRefresh: options.unread !== false,
       post: (message) => iframe?.contentWindow?.postMessage(message, chat.origin),
       emit,
-      openWith(params) {
-        // A frame that has not spoken yet is pointed at a URL carrying `params`; a live conversation is left alone.
-        if (iframe && !spoke) {
-          const next = new URL(iframe.src);
-          for (const key in params) next.searchParams.set(key, params[key]!);
-          iframe.src = next.href;
-        }
+      openWith(opener, reply) {
+        // The frame installs its listener before ready. Retry on ready without reloading a warm conversation.
+        seed = { type: "busymate.ai.v1.opener", a: chat.assistant, id: opener.id,
+          variant: opener.variantId, render: opener.render, reply: reply ?? -1, p: opener.screen.startsWith("/") || opener.screen.startsWith("screen:") ? opener.screen : "screen:" + opener.screen, s: "sdk_web",
+          ...(opener.test ? { x: 1 } : {}) };
         if (chat.mode !== "inline") chat.open();
+        sendSeed();
       },
     });
     cur.attach();
@@ -258,6 +260,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     cur?.dispose();
     cur = null;
     iframe = null;
+    seed = null;
   }
 
   const wrap = (name: string, around: (original: (...args: unknown[]) => unknown, args: unknown[]) => unknown): void => {
@@ -286,6 +289,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
   wrap("releaseConsent", (original, args) => {
     consent = false;
     cur?.persistToken();
+    cur?.closed();
     return original(...args);
   });
   wrap("setLocale", (original, args) => {
