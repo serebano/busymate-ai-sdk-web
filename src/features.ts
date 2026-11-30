@@ -86,9 +86,23 @@ export function createFeatures(host: FeaturesHost): Features {
   const config: OpenersOptions | null = host.openers ? (host.openers === true ? {} : host.openers) : null;
   const builtIn = !!config && config.ui !== false && host.mode === "launcher";
 
+  function sound(): void {
+    if (!navigator.userActivation?.hasBeenActive || typeof AudioContext === "undefined") return;
+    try {
+      const audio = new AudioContext();
+      if (audio.state !== "running") { void audio.close().catch(() => {}); return; }
+      const tone = audio.createOscillator(), gain = audio.createGain();
+      tone.frequency.value = 660; gain.gain.value = 0.035;
+      tone.connect(gain); gain.connect(audio.destination);
+      gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.08);
+      tone.onended = () => { void audio.close().catch(() => {}); };
+      tone.start(); tone.stop(audio.currentTime + 0.08);
+    } catch { /* Sound stays optional; browser policies win. */ }
+  }
+
   function changed(opener: BusymateOpener | null): void {
     current = opener;
-    if (opener) fu.setOpenerBadge(opener.messages.length);
+    if (opener) { fu.setOpenerBadge(opener.messages.length); if (opener.sound && builtIn) sound(); }
     else if (keepBadge) keepBadge = false;
     else fu.setOpenerBadge(0);
     host.emit("opener", opener);

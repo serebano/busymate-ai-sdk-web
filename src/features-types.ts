@@ -35,6 +35,7 @@ export interface BusymateOpener {
   readonly caps?: OpenerCaps;
   readonly followupsWin?: boolean;
   readonly smallScreenBadgeOnly?: boolean;
+  sound?: boolean;
   /** Test impressions never enter the learning counters. */
   readonly test?: boolean;
 }

@@ -58,7 +58,7 @@ export function parseOpener(body: unknown, screen: string): BusymateOpener | nul
   const c = o.caps && typeof o.caps === "object" ? o.caps as Record<string, unknown> : {};
   return { id: o.id, render: o.render, variantId, messages, quickReplies, trigger, screen,
     ...(o.caps ? { caps: { perVisit: count(c.per_visit, 1), perWeek: count(c.per_week, 3), quietDaysAfterDismiss: count(c.quiet_days, 7) },
-      followupsWin: c.followups_win !== false, smallScreenBadgeOnly: c.small_screen_badge_only === true } : {}),
+      followupsWin: c.followups_win !== false, smallScreenBadgeOnly: c.small_screen_badge_only === true, sound: c.sound === true } : {}),
     ...(o.test === true ? { test: true } : {}),
   };
 }
