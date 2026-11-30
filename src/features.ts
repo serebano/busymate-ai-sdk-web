@@ -119,7 +119,7 @@ export function createFeatures(host: FeaturesHost): Features {
         if (!alive || !target || current !== opener) return;
         ui ??= module.mountOpenerUi(target, host.scope, config?.dismissLabel || "Dismiss", host.nonce, {
           tap: () => void api.report("tapped"),
-          reply: (index) => void api.report("replied", index),
+          reply: (index) => void api.report("tapped", index),
           dismiss: () => void api.report("dismissed"),
           drawn: () => void api.report("shown"),
         });
@@ -300,7 +300,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     stop();
     return original(...args);
   });
-  for (const name of ["signedOut", "logout", "switchAccount"]) {
+  for (const name of ["signedOut", "logout", "switchAccount", "identityChanged", "refreshIdentity", "identify", "setIdentityProvider"]) {
     wrap(name, (original, args) => {
       cur?.signedOut();
       return original(...args);

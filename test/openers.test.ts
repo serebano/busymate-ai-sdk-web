@@ -169,7 +169,7 @@ describe("validation: anything off means no opener, never a throw", () => {
     ["no messages", () => json({ ...PAYLOAD, messages: [] })],
     ["blank messages", () => json({ ...PAYLOAD, messages: ["  ", "\n"] })],
     ["four messages", () => json({ ...PAYLOAD, messages: ["a", "b", "c", "d"] })],
-    ["message over 280", () => json({ ...PAYLOAD, messages: ["x".repeat(281)] })],
+    ["message over 300", () => json({ ...PAYLOAD, messages: ["x".repeat(301)] })],
     ["five replies", () => json({ ...PAYLOAD, replies: ["a", "b", "c", "d", "e"] })],
     ["reply over 60", () => json({ ...PAYLOAD, replies: ["x".repeat(61)] })],
     ["bad trigger kind", () => json({ ...PAYLOAD, trigger: { kind: "now", value: 1 } })],
@@ -581,4 +581,35 @@ describe("private visitor boundary", () => {
     expect(changed.mock.calls.every(([value]) => value === null)).toBe(true);
     engine.dispose();
   });
+});
+
+
+it("accepts the Console boundary of three300-character messages and four60-character replies", () => {
+  const answer = parseOpener({ ...PAYLOAD, messages: Array(3).fill("x".repeat(300)), replies: Array(4).fill("r".repeat(60)) }, "Plans");
+  expect(answer?.messages).toHaveLength(3);
+  expect(answer?.quickReplies).toHaveLength(4);
+});
+
+
+it("custom UI tapped reply index seeds the selected reply and never reports replied", async () => {
+  const frame = await start({ assistant: "acme", openers: { ui: false } });
+  chat!.reportOpener("shown");
+  expect(chat!.reportOpener("tapped", 99)).toBe(false);
+  chat!.reportOpener("tapped", 1);
+  frame.say({ type: "busymate.ai.v1.ready" });
+  await settle();
+  expect(eventBodies().some(event => event.e === "replied")).toBe(false);
+  expect(eventBodies().find(event => event.e === "tapped")?.i).toBe(1);
+  expect(frame.sent("busymate.ai.v1.opener").at(-1)?.reply).toBe(1);
+});
+
+
+it("clears private text immediately when the host announces an account change", async () => {
+  opener = () => json({ ...PAYLOAD, private: true });
+  await start();
+  expect(chat!.opener?.id).toBe("op1");
+  void chat!.identityChanged();
+  expect(chat!.opener).toBeNull();
+  await settle();
+  expect(bubbles()).toEqual([]);
 });

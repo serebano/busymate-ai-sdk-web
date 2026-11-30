@@ -48,7 +48,7 @@ export function parseOpener(body: unknown, screen: string): BusymateOpener | nul
     if (typeof o.variant_id !== "string" || !ID.test(o.variant_id)) return null;
     variantId = o.variant_id;
   }
-  const messages = strings(o.messages, 3, 280);
+  const messages = strings(o.messages, 3, 300);
   const quickReplies = o.replies === undefined ? [] : strings(o.replies, 4, 60);
   if (!messages || !messages.length || !quickReplies) return null;
   const t = o.trigger as Record<string, unknown> | null | undefined;
@@ -327,7 +327,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
       if (!opener) return false;
       const once = event === "replied" || event === "tapped" ? "action" : event;
       if (reported.has(once)) return false;
-      if (event === "replied" && !(Number.isInteger(replyIndex) && replyIndex! >= 0 && replyIndex! < opener.quickReplies.length)) return false;
+      if ((event === "replied" || (event === "tapped" && replyIndex !== undefined)) && !(Number.isInteger(replyIndex) && replyIndex! >= 0 && replyIndex! < opener.quickReplies.length)) return false;
       if (event === "shown" && reported.size) return false;
       reported.add(once);
       const s = load();
@@ -344,7 +344,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
       else if (event === "tapped" || event === "replied") {
         current = null;
         host.changed(null);
-        host.openChat(opener, event === "replied" ? replyIndex : undefined);
+        host.openChat(opener, Number.isInteger(replyIndex) && replyIndex! >= 0 && replyIndex! < opener.quickReplies.length ? replyIndex : undefined);
       }
       return true;
     },
