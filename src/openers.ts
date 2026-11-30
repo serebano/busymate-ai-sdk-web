@@ -83,6 +83,7 @@ export interface OpenersHost {
   changed(opener: BusymateOpener | null): void;
   /** The visitor tapped a bubble or a quick reply: open the chat seeded with this opener. */
   openChat(opener: BusymateOpener, replyIndex?: number): void;
+  holdout?(opener: BusymateOpener): void;
 }
 
 export interface OpenersEngine {
@@ -154,9 +155,10 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     return !(s.dismissed && now - s.dismissed < quietDaysAfterDismiss * DAY_MS);
   }
 
-  function post(opener: BusymateOpener, event: OpenerEventName, replyIndex?: number): void {
+  function post(opener: BusymateOpener, event: OpenerEventName | "held", replyIndex?: number): void {
     if (typeof fetch !== "function") return;
     const body: Record<string, unknown> = { a: host.assistant, id: opener.id, render: opener.render };
+    if (event === "held") delete body.render;
     if (opener.variantId) body.variant_id = opener.variantId;
     const v = host.token();
     if (v) body.v = v;
@@ -259,7 +261,14 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     if (cached?.etag) headers["If-None-Match"] = cached.etag;
     const response = await fetch(url.href, { method: "GET", headers, credentials: "omit", cache: "no-store", redirect: "error", signal });
     if (response.status === 304) return cached ?? null;
-    if (response.status === 204) return { etag: "", opener: null };
+    if (response.status === 204) {
+      const held = response.headers.get("x-opener-holdout")?.match(/^([a-f0-9-]{36})\.([a-f0-9-]{36})$/i);
+      if (held && !signal?.aborted && key === screen) {
+        const control: BusymateOpener = { id: held[1]!, variantId: held[2]!, render: "", messages: [], quickReplies: [], screen: key, trigger: { kind: "delay", value: 0 }, ...(host.testing ? { test: true } : {}) };
+        post(control, "held"); host.holdout?.(control);
+      }
+      return { etag: "", opener: null };
+    }
     if (response.status !== 200) return null;
     const declared = Number(response.headers.get("content-length"));
     if (declared > MAX_BODY) return null;

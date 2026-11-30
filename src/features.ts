@@ -35,6 +35,7 @@ export interface FeaturesHost {
   emit(name: "unread" | "opener" | "error", value: unknown): void;
   /** Open the chat, adding these launch parameters to a frame URL that has not loaded yet. */
   openWith(opener: BusymateOpener, reply?: number): void;
+  holdout?(opener: BusymateOpener): void;
 }
 
 export interface Features extends Pick<Followups, "frame" | "refresh" | "attach" | "persistToken" | "dispose"> {
@@ -133,6 +134,7 @@ export function createFeatures(host: FeaturesHost): Features {
           held: (opener) => (opener.followupsWin !== false && fu.value.count > 0) || host.panelOpen() || host.mode === "inline" || host.consentPending(),
           changed,
           openChat: host.openWith,
+          holdout: host.holdout,
         });
         engine.setScreen(raw);
       },
@@ -242,6 +244,10 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
       autoRefresh: options.unread !== false,
       post: (message) => iframe?.contentWindow?.postMessage(message, chat.origin),
       emit,
+      holdout(opener) {
+        seed = { type: "busymate.ai.v1.opener", a: chat.assistant, id: opener.id, variant: opener.variantId, held: 1, p: opener.screen.startsWith("/") || opener.screen.startsWith("screen:") ? opener.screen : "screen:" + opener.screen, s: "sdk_web", ...(opener.test ? { x: 1 } : {}) };
+        sendSeed();
+      },
       openWith(opener, reply) {
         // The frame installs its listener before ready. Retry on ready without reloading a warm conversation.
         seed = { type: "busymate.ai.v1.opener", a: chat.assistant, id: opener.id,

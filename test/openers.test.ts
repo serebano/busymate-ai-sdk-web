@@ -520,3 +520,18 @@ describe("repeat screen targeting", () => {
     expect(getCalls().at(-1)!.url.searchParams.get("n")).toBe("2");
   });
 });
+
+
+describe("holdout attribution", () => {
+  it("records held without showing and retries control attribution on ready", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const variant = "22222222-2222-4222-8222-222222222222";
+    opener = () => new Response(null, { status: 204, headers: { "x-opener-holdout": id + "." + variant } });
+    const frame = await start();
+    expect(bubbles()).toEqual([]);
+    expect(chat!.opener).toBeNull();
+    expect(eventBodies()).toEqual([expect.objectContaining({ e: "held", id, variant_id: variant })]);
+    expect(eventBodies()[0]).not.toHaveProperty("render");
+    expect(frame.sent("busymate.ai.v1.opener")).toContainEqual(expect.objectContaining({ type: "busymate.ai.v1.opener", id, variant, held: 1 }));
+  });
+});
