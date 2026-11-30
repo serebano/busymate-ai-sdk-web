@@ -94,7 +94,8 @@ export interface FeaturesApi {
   onOpener(listener: (opener: BusymateOpener | null) => void): () => void;
   /**
    * For your own opener UI: report what the visitor did. `shown` once drawn (counts toward the caps),
-   * `tapped` / `replied` (with the 0-based reply index) open the chat seeded with the opener,
+   * `tapped` (optionally with the 0-based reply index) opens the chat seeded with the opener.
+   * `replied` is a compatibility alias for a quick-reply tap; only the server credits replies.
    * `dismissed` starts the quiet period. Each event once per opener; false when ignored.
    */
   reportOpener(event: OpenerEventName, replyIndex?: number): boolean;

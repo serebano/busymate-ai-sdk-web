@@ -19,11 +19,12 @@ export interface OpenerUi {
 export function openerStyles(scope: string): string {
   const s = `[data-bmai-web="${scope}"] [data-bmai-openers]`;
   return [
-    `${s}{position:absolute;inset:auto 0 56px auto;height:auto;overflow:visible;border:0;border-radius:0;background:transparent;box-shadow:none;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:max-content;max-width:min(320px,calc(100vw - 32px));color:#111827;font:400 max(14px,.9375rem)/1.4 ui-sans-serif,system-ui,sans-serif}`,
+    `${s}{position:absolute;inset:auto 0 56px auto;height:auto;max-height:calc(100vh - 112px);max-height:calc(100dvh - 112px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:4px;box-sizing:border-box;border:0;border-radius:0;background:transparent;box-shadow:none;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:max-content;max-width:min(320px,calc(100vw - 32px));color:#111827;font:400 max(14px,.9375rem)/1.4 ui-sans-serif,system-ui,sans-serif}`,
     `[data-bmai-web="${scope}"][data-side=left] [data-bmai-openers]{right:auto;left:0;align-items:flex-start}`,
     `[data-bmai-web="${scope}"][data-open] [data-bmai-openers]{display:none}`,
     `${s}[hidden]{display:none}`,
-    `${s} button{font:inherit;color:inherit;cursor:pointer;min-height:44px}`,
+    `${s}>*{flex-shrink:0;max-width:100%;box-sizing:border-box}`,
+    `${s} button{overflow-wrap:anywhere;font:inherit;color:inherit;cursor:pointer;min-height:44px}`,
     `${s} button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}`,
     `${s} .b{border:1px solid #0000001a;border-radius:18px;background:#fff;padding:10px 14px;text-align:start;box-shadow:0 4px 18px #0002;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
     `${s} .r{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
@@ -72,6 +73,7 @@ export function mountOpenerUi(layer: HTMLElement, scope: string, dismissLabel: s
         });
         box.appendChild(row);
       }
+      box.scrollTop = 0;
       box.hidden = false;
       handlers.drawn();
     },

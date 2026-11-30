@@ -169,7 +169,7 @@ describe("validation: anything off means no opener, never a throw", () => {
     ["no messages", () => json({ ...PAYLOAD, messages: [] })],
     ["blank messages", () => json({ ...PAYLOAD, messages: ["  ", "\n"] })],
     ["four messages", () => json({ ...PAYLOAD, messages: ["a", "b", "c", "d"] })],
-    ["message over 280", () => json({ ...PAYLOAD, messages: ["x".repeat(281)] })],
+    ["message over 300", () => json({ ...PAYLOAD, messages: ["x".repeat(301)] })],
     ["five replies", () => json({ ...PAYLOAD, replies: ["a", "b", "c", "d", "e"] })],
     ["reply over 60", () => json({ ...PAYLOAD, replies: ["x".repeat(61)] })],
     ["bad trigger kind", () => json({ ...PAYLOAD, trigger: { kind: "now", value: 1 } })],
@@ -460,7 +460,7 @@ describe("your own UI", () => {
 });
 
 describe("etag cache", () => {
-  it("revalidates a revisited screen with If-None-Match and keeps the cached opener on 304", async () => {
+  it("does not reuse a prior visit etag when targeting count changes", async () => {
     await start({ assistant: "acme", openers: { caps: { perVisit: 9 } } });
     expect(chat!.opener?.id).toBe("op1");
     opener = () => new Response(null, { status: 204 });
@@ -471,8 +471,8 @@ describe("etag cache", () => {
     await settle();
     const revisit = getCalls()[2]!;
     expect(revisit.url.searchParams.get("p")).toBe("screen:home");
-    expect(revisit.init?.headers).toEqual({ "If-None-Match": '"e1"' });
-    expect(chat!.opener?.id).toBe("op1");
+    expect(revisit.init?.headers).toEqual({});
+    expect(chat!.opener).toBeNull();
   });
 });
 
@@ -535,4 +535,81 @@ describe("holdout attribution", () => {
     expect(eventBodies()[0]).not.toHaveProperty("render");
     expect(frame.sent("busymate.ai.v1.opener")).toContainEqual(expect.objectContaining({ type: "busymate.ai.v1.opener", id, variant, held: 1 }));
   });
+});
+
+
+describe("private visitor boundary", () => {
+  it("clears visible and delayed personal text when identity changes", async () => {
+    opener = () => json({ ...PAYLOAD, private: true }, { headers: { "cache-control": "private, no-store", etag: '"personal"' } });
+    const frame = await start({ assistant: "acme", openers: { caps: { perVisit: 9 } } });
+    expect(chat!.opener?.id).toBe("op1");
+    frame.say({ type: "support.chat.v1.identity", v: TOKEN });
+    await settle();
+    expect(chat!.opener).toBeNull();
+    chat!.setScreen("home");
+    await settle();
+    expect(getCalls().at(-1)?.init?.headers).toEqual({});
+  });
+
+  it.each(["body", "header"])("does not revalidate private %s answers", async (mode) => {
+    opener = () => json({ ...PAYLOAD, private: mode === "body" }, { headers: { etag: '"personal"', ...(mode === "header" ? { "cache-control": "private, no-store" } : {}) } });
+    await start({ assistant: "acme", openers: { caps: { perVisit: 9 } } });
+    chat!.setScreen("elsewhere");
+    await settle();
+    // Hold the targeting count equal to exercise cache reuse independently of visits.
+    sessionStorage.setItem("bm_opener_screen:acme:screen:home", "0");
+    opener = () => new Response(null, { status: 304 });
+    chat!.setScreen("home");
+    await settle();
+    expect(getCalls().at(-1)?.init?.headers).toEqual({});
+    expect(chat!.opener).toBeNull();
+  });
+
+  it("sign-out cancels a private request even when fetch ignores abort", async () => {
+    const { createOpenersEngine } = await import("../src/openers.js");
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(r => { resolve = r; })));
+    let token: string | null = TOKEN;
+    const changed = vi.fn();
+    const engine = createOpenersEngine({ assistant: "acme", origin: ORIGIN, sdkVersion: "0.4.0", caps: undefined, locale: () => "en", returning: () => true, token: () => token, held: () => false, changed, openChat: () => {} });
+    engine.setScreen("Plans");
+    token = null;
+    engine.identityChanged();
+    resolve(json({ ...PAYLOAD, private: true }));
+    await flush(30);
+    expect(engine.current).toBeNull();
+    expect(changed.mock.calls.every(([value]) => value === null)).toBe(true);
+    engine.dispose();
+  });
+});
+
+
+it("accepts the Console boundary of three300-character messages and four60-character replies", () => {
+  const answer = parseOpener({ ...PAYLOAD, messages: Array(3).fill("x".repeat(300)), replies: Array(4).fill("r".repeat(60)) }, "Plans");
+  expect(answer?.messages).toHaveLength(3);
+  expect(answer?.quickReplies).toHaveLength(4);
+});
+
+
+it("custom UI tapped reply index seeds the selected reply and never reports replied", async () => {
+  const frame = await start({ assistant: "acme", openers: { ui: false } });
+  chat!.reportOpener("shown");
+  expect(chat!.reportOpener("tapped", 99)).toBe(false);
+  chat!.reportOpener("tapped", 1);
+  frame.say({ type: "busymate.ai.v1.ready" });
+  await settle();
+  expect(eventBodies().some(event => event.e === "replied")).toBe(false);
+  expect(eventBodies().find(event => event.e === "tapped")?.i).toBe(1);
+  expect(frame.sent("busymate.ai.v1.opener").at(-1)?.reply).toBe(1);
+});
+
+
+it("clears private text immediately when the host announces an account change", async () => {
+  opener = () => json({ ...PAYLOAD, private: true });
+  await start();
+  expect(chat!.opener?.id).toBe("op1");
+  void chat!.identityChanged();
+  expect(chat!.opener).toBeNull();
+  await settle();
+  expect(bubbles()).toEqual([]);
 });

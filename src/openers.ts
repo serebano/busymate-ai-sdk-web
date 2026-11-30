@@ -48,7 +48,7 @@ export function parseOpener(body: unknown, screen: string): BusymateOpener | nul
     if (typeof o.variant_id !== "string" || !ID.test(o.variant_id)) return null;
     variantId = o.variant_id;
   }
-  const messages = strings(o.messages, 3, 280);
+  const messages = strings(o.messages, 3, 300);
   const quickReplies = o.replies === undefined ? [] : strings(o.replies, 4, 60);
   if (!messages || !messages.length || !quickReplies) return null;
   const t = o.trigger as Record<string, unknown> | null | undefined;
@@ -92,6 +92,7 @@ export interface OpenersEngine {
   report(event: OpenerEventName, replyIndex?: number): boolean;
   /** Hide without an event (the chat opened by another way, or a new screen). */
   consume(): void;
+  identityChanged(): void;
   /** The hold (unread, open chat) may have ended: show a fetched opener whose trigger already fired. */
   recheck(): void;
   readonly current: BusymateOpener | null;
@@ -122,7 +123,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
   let fired = false;
   let current: BusymateOpener | null = null;
   let reported = new Set<string>();
-  const cache = new Map<string, { etag: string; opener: BusymateOpener | null }>();
+  const cache = new Map<string, { etag: string; opener: BusymateOpener | null; cacheable?: boolean }>();
 
   function load(): Stored {
     if (stored) return stored;
@@ -246,7 +247,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     }
   }
 
-  async function request(key: string, locale: string, cached: { etag: string; opener: BusymateOpener | null } | undefined, signal: AbortSignal | undefined): Promise<{ etag: string; opener: BusymateOpener | null } | null> {
+  async function request(key: string, locale: string, cached: { etag: string; opener: BusymateOpener | null; cacheable?: boolean } | undefined, signal: AbortSignal | undefined): Promise<{ etag: string; opener: BusymateOpener | null; cacheable?: boolean } | null> {
     const url = new URL("/api/openers/v1", host.origin);
     url.searchParams.set("a", host.assistant);
     url.searchParams.set("p", pageKey(key));
@@ -260,10 +261,11 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     const headers: Record<string, string> = {};
     if (cached?.etag) headers["If-None-Match"] = cached.etag;
     const response = await fetch(url.href, { method: "GET", headers, credentials: "omit", cache: "no-store", redirect: "error", signal });
-    if (response.status === 304) return cached ?? null;
+    const headersCacheable = !/(?:^|,)\s*(?:private|no-store)(?:\s|,|=|$)/i.test(response.headers.get("cache-control") ?? "");
+    if (response.status === 304) return headersCacheable ? cached ?? null : { etag: "", opener: null, cacheable: false };
     if (response.status === 204) {
       const held = response.headers.get("x-opener-holdout")?.match(/^([a-f0-9-]{36})\.([a-f0-9-]{36})$/i);
-      if (held && !signal?.aborted && key === screen) {
+      if (held && !signal?.aborted && key === screen && v === host.token()) {
         const control: BusymateOpener = { id: held[1]!, variantId: held[2]!, render: "", messages: [], quickReplies: [], screen: key, trigger: { kind: "delay", value: 0 }, ...(host.testing ? { test: true } : {}) };
         post(control, "held"); host.holdout?.(control);
       }
@@ -274,19 +276,22 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     if (declared > MAX_BODY) return null;
     const text = await response.text();
     if ((typeof TextEncoder === "function" ? new TextEncoder().encode(text).length : text.length) > MAX_BODY) return null;
-    return { etag: response.headers.get("etag") ?? "", opener: parseOpener(JSON.parse(text), key) };
+    const body = JSON.parse(text);
+    const cacheable = body?.private !== true && headersCacheable;
+    return { etag: cacheable ? response.headers.get("etag") ?? "" : "", opener: parseOpener(body, key), cacheable };
   }
 
   async function start(key: string): Promise<void> {
     if (typeof fetch !== "function") return;
     const mine = generation;
     const locale = host.locale();
-    const cacheKey = key + "\n" + locale;
+    const identity = host.token();
+    const cacheKey = JSON.stringify([key, locale, screenVisits, identity]);
     const cached = cache.get(cacheKey);
     const control = typeof AbortController === "function" ? new AbortController() : null;
     abort = control;
     const timer = control ? setTimeout(() => control.abort(), TIMEOUT_MS) : null;
-    let answer: { etag: string; opener: BusymateOpener | null } | null;
+    let answer: { etag: string; opener: BusymateOpener | null; cacheable?: boolean } | null;
     try {
       answer = await request(key, locale, cached, control?.signal);
     } catch {
@@ -294,8 +299,9 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (mine !== generation || !answer) return;
-    if (answer.opener) cache.set(cacheKey, answer);
+    if (mine !== generation || identity !== host.token() || !answer) return;
+    if (cache.size >= 32) cache.clear();
+    if (answer.opener && answer.cacheable !== false) cache.set(cacheKey, answer);
     else cache.delete(cacheKey);
     if (!answer.opener) return;
     pending = answer.opener;
@@ -321,7 +327,7 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
       if (!opener) return false;
       const once = event === "replied" || event === "tapped" ? "action" : event;
       if (reported.has(once)) return false;
-      if (event === "replied" && !(Number.isInteger(replyIndex) && replyIndex! >= 0 && replyIndex! < opener.quickReplies.length)) return false;
+      if ((event === "replied" || (event === "tapped" && replyIndex !== undefined)) && !(Number.isInteger(replyIndex) && replyIndex! >= 0 && replyIndex! < opener.quickReplies.length)) return false;
       if (event === "shown" && reported.size) return false;
       reported.add(once);
       const s = load();
@@ -338,9 +344,12 @@ export function createOpenersEngine(host: OpenersHost): OpenersEngine {
       else if (event === "tapped" || event === "replied") {
         current = null;
         host.changed(null);
-        host.openChat(opener, event === "replied" ? replyIndex : undefined);
+        host.openChat(opener, Number.isInteger(replyIndex) && replyIndex! >= 0 && replyIndex! < opener.quickReplies.length ? replyIndex : undefined);
       }
       return true;
+    },
+    identityChanged() {
+      cancel(); hide(); cache.clear(); screen = "";
     },
     consume() {
       hide();
