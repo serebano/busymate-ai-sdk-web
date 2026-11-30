@@ -43,6 +43,10 @@ Creating a chat validates the options and touches no DOM (safe during SSR). Call
 | `frameUrl()` | The frame URL without its fragment (for support tickets). |
 | `version`, `contractVersion`, `origin`, `assistant`, `mode` | Read-only facts. |
 
+## Optional features (`@busymate/ai-web/features`)
+
+`attach(chat, options)` adds unread follow-ups and Openers to a handle, with the same options object you gave `createBusymateChat`. It reads `openers` (`true` or `{ enabled, ui, caps, dismissLabel }`), `screen` and `unread` ([unread](unread.md), [Openers](openers.md)); the base package ignores them. Members it adds: `unread`, `onUnread(fn)`, `refreshUnread()`, `setScreen(key)`, `opener`, `onOpener(fn)`, `reportOpener(event, index?)`.
+
 ## Other exports
 
 - `mintFromEndpoint(url, { getAccessToken, credentials, headers, sendReturnTo })`: the standard provider, see [identity](identity.md).

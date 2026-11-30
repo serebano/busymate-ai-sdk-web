@@ -1,6 +1,6 @@
 {
   "name": "@busymate/ai-web",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Official versioned Busymate AI SDK for the web: embed, end-user identity linking, the busymate-ai-v1 bridge and typed events",
   "license": "MIT",
   "repository": {
@@ -24,7 +24,18 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./features": {
+      "import": {
+        "types": "./dist/features.d.ts",
+        "default": "./dist/features.js"
+      },
+      "require": {
+        "types": "./dist/features.d.cts",
+        "default": "./dist/features.cjs"
+      }
+    },
     "./iife": "./dist/busymate-ai-web.iife.js",
+    "./features/iife": "./dist/busymate-ai-web.features.iife.js",
     "./contract.json": "./contract.json",
     "./package.json": "./package.json"
   },

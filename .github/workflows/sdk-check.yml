@@ -60,6 +60,7 @@ jobs:
           mkdir release
           cp busymate-ai-web-${{ env.SDK_VERSION }}.tgz release/
           cp dist/busymate-ai-web.iife.js release/busymate-ai-web-${{ env.SDK_VERSION }}.iife.js
+          cp dist/busymate-ai-web.features.iife.js release/busymate-ai-web-${{ env.SDK_VERSION }}.features.iife.js
           (cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS)
       - if: matrix.os == 'linux'
         uses: actions/upload-artifact@v4

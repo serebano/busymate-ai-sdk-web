@@ -25,6 +25,10 @@ for (const [name, mod] of [["esm", esm], ["cjs", cjs]]) {
   const chat = mod.createBusymateChat({ assistant: "acme" });
   if (chat.mount() !== false) fail(`${name} mount() must be a no-op without a DOM`);
 }
+// The base package contains nothing of unread or Openers (they are the optional features entry).
+for (const file of ["dist/index.js", "dist/index.cjs", "dist/busymate-ai-web.iife.js"]) {
+  if (/api\/openers|createOpenersEngine|support\.chat\.v1\.unread/.test(readFileSync(new URL(file, root), "utf8"))) fail(`${file} must not contain Openers or unread`);
+}
 const esmKeys = Object.keys(esm).sort().join(",");
 const cjsKeys = Object.keys(cjs).sort().join(",");
 if (esmKeys !== cjsKeys) fail(`esm and cjs exports differ:\n${esmKeys}\n${cjsKeys}`);
@@ -38,4 +42,16 @@ const globals = Object.keys(sandbox).filter((k) => !["console", "window"].includ
 if (globals.join(",") !== "BusymateAIWeb") fail(`the script-tag build defines unexpected globals: ${globals.join(",")}`);
 if (sandbox.BusymateAIWeb.SDK_VERSION !== pkg.version) fail("iife version mismatch");
 if (Object.keys(sandbox.BusymateAIWeb).sort().join(",") !== esmKeys) fail("iife exports differ from esm");
+// The features entry imports under plain Node (SSR) in both module systems and in the script-tag build.
+const featuresEsm = await import(new URL("dist/features.js", root).href);
+const featuresCjs = createRequire(import.meta.url)("../dist/features.cjs");
+for (const [name, mod] of [["esm", featuresEsm], ["cjs", featuresCjs]]) {
+  if (typeof mod.attach !== "function") fail(`features ${name} has no attach`);
+}
+const featuresBox = { console };
+featuresBox.window = featuresBox;
+vm.createContext(featuresBox);
+vm.runInContext(readFileSync(new URL("dist/busymate-ai-web.features.iife.js", root), "utf8"), featuresBox);
+const featureGlobals = Object.keys(featuresBox).filter((k) => !["console", "window"].includes(k));
+if (featureGlobals.join(",") !== "BusymateAIWebFeatures" || typeof featuresBox.BusymateAIWebFeatures.attach !== "function") fail(`the features script-tag build defines unexpected globals: ${featureGlobals.join(",")}`);
 console.log(`check-dist: ${pkg.name} ${pkg.version} ok (esm, cjs, iife; ${Object.keys(esm).length} exports, 0 runtime deps)`);

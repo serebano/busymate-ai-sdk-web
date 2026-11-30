@@ -71,6 +71,7 @@ This SDK is the one web path. The `<script src=".../embed/v1.js">` snippet speak
 1. Read [identity linking](docs/identity.md): your backend signs a one-time ES256 token; never put a key in the page.
 2. Configure the [complete reference](docs/configuration.md) and [events](docs/events.md).
 3. Apply the [CSP and iframe guidance](docs/csp.md).
+   Optional, in the separate `@busymate/ai-web/features` entry so the base stays small: [Openers](docs/openers.md) (a proactive message with quick replies per screen) and [unread follow-ups](docs/unread.md) (badge and count).
 4. Add your page's origin to Console › Integration › allowed origins. Otherwise the SDK reports `origin_not_allowed`.
 
 ## Run the examples
@@ -93,4 +94,4 @@ npm run build && npm run check:dist && npm run typecheck && npm run lint && npm 
 
 CI (`sdk-check`) runs that on Linux, on our k3s runners (the unit tests drive the pinned wire against a stand-in frame), packs the tarball, installs it into the React example and builds it, and checks that the ESM, CommonJS and script-tag builds load without a DOM and export the same API. The release notes record the live check against the hosted chat. CI does not certify your backend's token signing or your workspace's allowed origins.
 
-Distribution 0.3.3 speaks wire contract v1 (bridge `busymate-ai-v1`, identity `busymate.identity/v1`). The version is 0.x, not 1.0.0 like the native SDKs, because the link-status reason vocabulary reported by the hosted chat (busymate-ai-src#2069) is not settled yet; the wire itself is stable, and 1.0.0 follows once those codes land. The [release manifest](release-manifest.json) pins the contract and wire source hashes. This repository is canonical for web SDK releases; [busymate.ai documentation](https://busymate.ai/docs/guides/web-sdk?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) owns the human integration guide. See the [changelog](CHANGELOG.md) and [wire contract](CONTRACT-v1.md).
+Distribution 0.4.0 speaks wire contract v1 (bridge `busymate-ai-v1`, identity `busymate.identity/v1`). The version is 0.x, not 1.0.0 like the native SDKs, because the link-status reason vocabulary reported by the hosted chat (busymate-ai-src#2069) is not settled yet; the wire itself is stable, and 1.0.0 follows once those codes land. The [release manifest](release-manifest.json) pins the contract and wire source hashes. This repository is canonical for web SDK releases; [busymate.ai documentation](https://busymate.ai/docs/guides/web-sdk?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) owns the human integration guide. See the [changelog](CHANGELOG.md) and [wire contract](CONTRACT-v1.md).

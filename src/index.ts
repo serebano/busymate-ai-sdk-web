@@ -46,3 +46,14 @@ export type {
   ReadyEvent,
   WireMessageEvent,
 } from "./types.js";
+export type {
+  BusymateChatWithFeatures,
+  BusymateOpener,
+  BusymateUnread,
+  FeaturesApi,
+  FeaturesOptions,
+  OpenerCaps,
+  OpenerEventName,
+  OpenerTrigger,
+  OpenersOptions,
+} from "./features-types.js";
