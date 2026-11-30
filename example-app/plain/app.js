@@ -18,7 +18,7 @@
   } catch (_) { /* ignored */ }
   // Query parameters win (a shareable, preconfigured link for phones): ?assistant=&origin=&mode=&locale=&theme=&mint=
   const query = new URLSearchParams(location.search);
-  for (const id of ["assistant", "origin", "mode", "locale", "theme", "mint"]) if (query.has(id) && $(id)) $(id).value = query.get(id);
+  for (const id of ["assistant", "origin", "mode", "locale", "theme", "mint", "openers", "screen"]) if (query.has(id) && $(id)) $(id).value = query.get(id);
 
   let chat = null;
   window.__busymateExample = { events: [] }; // read by the live smoke check
@@ -27,7 +27,7 @@
     if (chat) chat.unmount();
     $("inline").textContent = "";
     const settings = {};
-    for (const id of ["assistant", "origin", "mode", "locale", "theme", "mint"]) settings[id] = $(id).value.trim();
+    for (const id of ["assistant", "origin", "mode", "locale", "theme", "mint", "openers", "screen"]) settings[id] = $(id).value.trim();
     try { sessionStorage.setItem(KEY, JSON.stringify(settings)); } catch (_) { /* ignored */ }
 
     const options = {
@@ -44,6 +44,10 @@
 
     try {
       chat = sdk.createBusymateChat(options);
+      if (settings.openers !== "off") {
+        chat = window.BusymateAIWebFeatures.attach(chat, { ...options, openers: { testing: settings.openers === "testing" } });
+        chat.onOpener((value) => log("opener", value));
+      }
     } catch (error) {
       log("invalid settings", String(error.message || error));
       return;
@@ -60,6 +64,7 @@
       log("linkStatus", status);
     });
     chat.mount();
+    if (chat.setScreen) chat.setScreen(settings.screen);
     $("frame").textContent = chat.frameUrl() || "";
     window.__busymateExample.chat = chat;
   }
