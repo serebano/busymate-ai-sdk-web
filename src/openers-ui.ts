@@ -19,7 +19,7 @@ export interface OpenerUi {
 export function openerStyles(scope: string): string {
   const s = `[data-bmai-web="${scope}"] [data-bmai-openers]`;
   return [
-    `${s}{position:absolute;bottom:56px;right:0;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:max-content;max-width:min(320px,calc(100vw - 32px));color:#111827;font:400 max(14px,.9375rem)/1.4 ui-sans-serif,system-ui,sans-serif}`,
+    `${s}{position:absolute;inset:auto 0 56px auto;height:auto;overflow:visible;border:0;border-radius:0;background:transparent;box-shadow:none;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:max-content;max-width:min(320px,calc(100vw - 32px));color:#111827;font:400 max(14px,.9375rem)/1.4 ui-sans-serif,system-ui,sans-serif}`,
     `[data-bmai-web="${scope}"][data-side=left] [data-bmai-openers]{right:auto;left:0;align-items:flex-start}`,
     `[data-bmai-web="${scope}"][data-open] [data-bmai-openers]{display:none}`,
     `${s}[hidden]{display:none}`,
