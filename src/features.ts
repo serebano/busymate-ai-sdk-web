@@ -218,7 +218,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     // A lazy-load failure of the engine or the UI is not reported: the feature just stays off.
     if (name !== "error") events.emit(name, value as never);
   };
-  const openersOn = !!options.openers && (options.openers as OpenersOptions).enabled !== false;
+  const openersOn = options.openers !== false && (options.openers as OpenersOptions | undefined)?.enabled !== false;
   const returning = VISITOR_TOKEN.test(safeGet(() => localStorage, visitorKey(chat.assistant)) ?? "");
   let consent = options.consent === "wait";
   let locale: string | undefined = options.locale;
@@ -257,7 +257,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
       nonce: options.nonce,
       ariaLabel: button?.getAttribute("aria-label") ?? "",
       mode: chat.mode,
-      openers: openersOn ? options.openers : undefined,
+      openers: openersOn ? options.openers ?? true : undefined,
       button: () => button,
       layer: () => layer,
       consentPending: () => consent,

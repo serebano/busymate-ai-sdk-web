@@ -74,10 +74,27 @@ const bubbles = () => [...document.querySelectorAll("[data-bmai-openers] .b")].m
 const chips = () => [...document.querySelectorAll<HTMLButtonElement>("[data-bmai-openers] .c")];
 const badge = () => document.querySelector("[data-bmai-badge]") as HTMLElement;
 
-describe("off by default", () => {
-  it("makes no request, no timer and no DOM work without the flag", async () => {
+describe("on by default", () => {
+  it("asks for the screen's opener with no options but the assistant", async () => {
+    await start({ assistant: "acme" });
+    expect(getCalls()).toHaveLength(1);
+    expect(chat!.opener).not.toBeNull();
+    expect(bubbles().length).toBeGreaterThan(0);
+  });
+
+  it("a workspace without a live opener (204) shows nothing and asks once per screen", async () => {
+    opener = () => new Response(null, { status: 204 });
+    await start({ assistant: "acme" });
+    expect(getCalls()).toHaveLength(1);
+    expect(chat!.opener).toBeNull();
+    expect(document.querySelector("[data-bmai-openers]")).toBeNull();
+  });
+});
+
+describe("opted out (openers: false)", () => {
+  it("makes no request, no timer and no DOM work", async () => {
     const timers = vi.spyOn(globalThis, "setTimeout");
-    chat = make({ assistant: "acme" });
+    chat = make({ assistant: "acme", openers: false });
     chat.mount();
     chat.setScreen("home");
     chat.setScreen("pricing");

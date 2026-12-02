@@ -71,7 +71,7 @@ This SDK is the one web path. The `<script src=".../embed/v1.js">` snippet speak
 1. Read [identity linking](docs/identity.md): your backend signs a one-time ES256 token; never put a key in the page.
 2. Configure the [complete reference](docs/configuration.md) and [events](docs/events.md).
 3. Apply the [CSP and iframe guidance](docs/csp.md).
-   Optional, in the separate `@busymate/ai-web/features` entry so the base stays small: [Openers](docs/openers.md) (a proactive message with quick replies per screen) and [unread follow-ups](docs/unread.md) (badge and count).
+   Optional, in the separate `@busymate/ai-web/features` entry so the base stays small: [Openers](docs/openers.md) (a proactive message with quick replies per screen; on by default once you `attach()`, `openers: false` opts out) and [unread follow-ups](docs/unread.md) (badge and count).
 4. Add your page's origin to Console › Integration › allowed origins. Otherwise the SDK reports `origin_not_allowed`.
 
 ## Run the examples
