@@ -814,6 +814,9 @@ describe("one opener per page (busymate-ai-src#7676)", () => {
     expect(css).toContain("right:-20px;display:flex;flex-direction:column;align-items:flex-end");
     expect(css).toContain("padding:16px 20px 24px");
     expect(css).toContain('[data-side=left] [data-bmai-openers]{right:auto;left:-20px;align-items:flex-start}');
+    // The box takes no clicks from the page, and every button takes its own back after `all:unset` (which inherits none).
+    expect(css).toMatch(/\[data-bmai-openers\]\{[^}]*pointer-events:none/);
+    expect(css).toMatch(/\[data-bmai-openers\] button\{all:unset;pointer-events:auto;/);
     // One chip per line, on the same edge as the box's other children.
     expect(css).toContain(".r{display:flex;flex-direction:column;align-items:inherit;gap:6px}");
   });
