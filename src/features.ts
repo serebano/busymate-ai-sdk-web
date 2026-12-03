@@ -51,6 +51,12 @@ export interface Features extends Pick<Followups, "frame" | "refresh" | "attach"
   opened(): void;
 }
 
+/**
+ * The hosted embed widget's launcher layer (`/embed/v1.js`). A page that runs it already gets that
+ * widget's own opener and follow-up teaser in the same corner, so the SDK never shows a second one.
+ */
+const embedOnPage = (): boolean => !!document.querySelector("[data-support-chat]");
+
 export function createFeatures(host: FeaturesHost): Features {
   let engine: OpenersEngine | null = null;
   let ui: OpenerUi | null = null;
@@ -58,6 +64,7 @@ export function createFeatures(host: FeaturesHost): Features {
   let keepBadge = false;
   let raw: unknown = "";
   let alive = true;
+  let watch: MutationObserver | null = null;
   const fu = createFollowups({
     assistant: host.assistant,
     origin: host.origin,
@@ -106,9 +113,16 @@ export function createFeatures(host: FeaturesHost): Features {
     else if (keepBadge) keepBadge = false;
     else fu.setOpenerBadge(0);
     host.emit("opener", opener);
+    watch?.disconnect();
+    watch = null;
     if (!opener) {
       ui?.hide();
       return;
+    }
+    // The embed widget loaded after this opener showed (its layer is added to <body>): step aside.
+    if (typeof MutationObserver === "function") {
+      watch = new MutationObserver(() => { if (embedOnPage()) engine?.consume(); });
+      watch.observe(document.body, { childList: true });
     }
     const layer = host.layer();
     if (!builtIn || !layer) return;
@@ -129,7 +143,8 @@ export function createFeatures(host: FeaturesHost): Features {
     );
   }
 
-  if (config) {
+  // With the embed widget already on the page there is no request at all.
+  if (config && !embedOnPage()) {
     import("./openers.js").then(
       (module) => {
         if (!alive) return;
@@ -145,7 +160,7 @@ export function createFeatures(host: FeaturesHost): Features {
           },
           returning: host.returning,
           token: () => (host.consentPending() ? null : fu.token),
-          held: (opener) => (opener.followupsWin !== false && fu.value.count > 0) || host.panelOpen() || host.mode === "inline" || host.consentPending(),
+          held: (opener) => (opener.followupsWin !== false && fu.value.count > 0) || host.panelOpen() || host.mode === "inline" || host.consentPending() || embedOnPage(),
           changed,
           openChat: host.openWith,
           holdout: host.holdout,
@@ -197,6 +212,7 @@ export function createFeatures(host: FeaturesHost): Features {
     dispose() {
       alive = false;
       document.removeEventListener("visibilitychange", visible);
+      watch?.disconnect();
       engine?.dispose();
       ui?.destroy();
       fu.dispose();

@@ -680,3 +680,73 @@ it("keeps a first-visit seed while the frame issues its initial visitor token", 
   frame.say({ type: "busymate.ai.v1.opener.ready" });
   expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(sent + 1);
 });
+
+describe("one opener per page (busymate-ai-src#7676)", () => {
+  /** What the hosted embed loader (`/embed/v1.js`) adds to the page: its launcher layer. */
+  function embedWidget(): HTMLElement {
+    const layer = document.createElement("div");
+    layer.setAttribute("data-support-chat", "acme");
+    layer.appendChild(document.createElement("button"));
+    return document.body.appendChild(layer);
+  }
+
+  it("with the embed widget already on the page: no request, no bubbles, no badge, no event", async () => {
+    embedWidget();
+    await start();
+    expect(getCalls()).toHaveLength(0);
+    expect(chat!.opener).toBeNull();
+    expect(document.querySelector("[data-bmai-openers]")).toBeNull();
+    expect(badge().hidden).toBe(true);
+    expect(eventBodies()).toHaveLength(0);
+  });
+
+  it("the embed widget arrives before the trigger fires: the opener is held, never counted", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    opener = () => json({ ...PAYLOAD, trigger: { kind: "delay", value: 5 } });
+    await start();
+    embedWidget();
+    await vi.advanceTimersByTimeAsync(6_000);
+    await settle();
+    expect(chat!.opener).toBeNull();
+    expect(document.querySelector("[data-bmai-openers] .b")).toBeNull();
+    expect(eventBodies()).toHaveLength(0);
+  });
+
+  it("the embed widget arrives while the opener shows: the SDK's stack steps aside without an event", async () => {
+    await start();
+    expect(bubbles()).toHaveLength(2);
+    embedWidget();
+    await flush(5);
+    expect(chat!.opener).toBeNull();
+    expect(bubbles()).toHaveLength(0);
+    expect(document.querySelectorAll("[data-bmai-openers] button")).toHaveLength(0);
+    expect(badge().hidden).toBe(true);
+    expect(eventBodies().map((b) => b.e)).toEqual(["shown"]);
+  });
+
+  it("draws one stack in the embed's order: one dismiss, the bubbles, then the chips; never a second box", async () => {
+    await start();
+    const boxes = document.querySelectorAll("[data-bmai-openers]");
+    expect(boxes).toHaveLength(1);
+    // A span: the chat stylesheet sizes every div child of the layer as the panel.
+    expect(boxes[0]!.tagName).toBe("SPAN");
+    expect([...boxes[0]!.children].map((e) => e.className)).toEqual(["x", "b", "b", "r"]);
+    expect(document.querySelectorAll("[data-bmai-openers] .x")).toHaveLength(1);
+    chat!.setScreen("pricing");
+    await settle();
+    expect(document.querySelectorAll("[data-bmai-openers]")).toHaveLength(1);
+  });
+
+  it("a phone shows the first bubble only (the badge still counts them all)", async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 430, configurable: true });
+    try {
+      await start();
+      expect(bubbles()).toEqual(["Hi there"]);
+      expect(chips()).toHaveLength(2);
+      expect(badge().textContent).toBe("2");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    }
+  });
+});
