@@ -724,6 +724,50 @@ describe("one opener per page (busymate-ai-src#7676)", () => {
     expect(eventBodies().map((b) => b.e)).toEqual(["shown"]);
   });
 
+  const launcher = () => document.querySelector("[data-bmai-web] > button") as HTMLButtonElement;
+
+  it("one launcher: the SDK's own is not drawn while the embed widget is on the page, even with openers off", async () => {
+    embedWidget();
+    await start({ assistant: "acme", openers: false });
+    expect(launcher().hidden).toBe(true);
+    expect(getCalls()).toHaveLength(0);
+  });
+
+  it("the launcher yields when the widget arrives later and comes back when it goes", async () => {
+    await start({ assistant: "acme", openers: false });
+    expect(launcher().hidden).toBe(false);
+    const widget = embedWidget();
+    await flush(5);
+    expect(launcher().hidden).toBe(true);
+    widget.remove();
+    await flush(5);
+    expect(launcher().hidden).toBe(false);
+  });
+
+  it("open() and toggle() open the embed widget's chat; without its API the SDK's own panel opens", async () => {
+    embedWidget();
+    await start();
+    const api = { open: vi.fn(), toggle: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    chat!.open();
+    chat!.toggle();
+    expect(api.open).toHaveBeenCalledTimes(1);
+    expect(api.toggle).toHaveBeenCalledTimes(1);
+    expect(chat!.isOpen()).toBe(false);
+    vi.stubGlobal("BusymateAI", undefined);
+    chat!.open();
+    expect(chat!.isOpen()).toBe(true);
+  });
+
+  it("without the embed widget open() is the SDK's own, whatever window.BusymateAI is", async () => {
+    await start({ assistant: "acme", openers: false });
+    const api = { open: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    chat!.open();
+    expect(api.open).not.toHaveBeenCalled();
+    expect(chat!.isOpen()).toBe(true);
+  });
+
   it("draws one stack in the embed's order: one dismiss, the bubbles, then the chips; never a second box", async () => {
     await start();
     const boxes = document.querySelectorAll("[data-bmai-openers]");

@@ -45,6 +45,8 @@ It looks like the hosted website widget's opener: white bubbles, the quick repli
 
 A page shows one opener stack at most. If the page also runs the hosted website widget (the `/embed/v1.js` snippet, found by its launcher layer `[data-support-chat]`), that widget's own opener and follow-up teaser win: the SDK draws nothing, reports nothing and uses none of its caps, and `onOpener` stays `null` (your own UI gets nothing either). When the widget is already there as `attach()` starts, the SDK makes no opener request at all; when it arrives later, an opener that is showing steps aside without an event. The widget keeps its own opener pipeline (events, caps, seeded chat), so nothing is counted twice. A widget with `data-launcher="hidden"` has no layer and shows no opener, so the SDK's opener shows as usual.
 
+The same goes for the launcher: while that widget's layer is on the page the SDK's own launcher button is not drawn (it comes back if the widget goes), so the page has one chat entry. `chat.open()` and `chat.toggle()` then open the widget's chat through `window.BusymateAI`; when that API is not there, they open the SDK's own panel, without a launcher. This applies to every chat that went through `attach()`, with Openers on or off; the base package alone does not know about the widget.
+
 ## Your own UI
 
 ```ts
@@ -74,7 +76,7 @@ The badge shows the larger of the unread count and the opener's message count wh
 
 ## Size and loading
 
-Openers and unread are not part of the base package: `@busymate/ai-web` is byte-for-byte what it was without them. They live in the optional entry `@busymate/ai-web/features`; a page that never imports it pays nothing. The script-tag features bundle is about 8.2 KB gzip. Bundled ESM imports keep the engine and bubbles in lazy chunks loaded only when Openers is on (the default once `attach()` runs; never with `openers: false`). To keep it off the critical path, load it yourself when you need it:
+Openers and unread are not part of the base package: `@busymate/ai-web` is byte-for-byte what it was without them. They live in the optional entry `@busymate/ai-web/features`; a page that never imports it pays nothing. The script-tag features bundle is about 8.3 KB gzip. Bundled ESM imports keep the engine and bubbles in lazy chunks loaded only when Openers is on (the default once `attach()` runs; never with `openers: false`). To keep it off the critical path, load it yourself when you need it:
 
 ```ts
 const { attach } = await import("@busymate/ai-web/features"); // bundlers split it into its own file

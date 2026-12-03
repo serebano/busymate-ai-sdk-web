@@ -49,6 +49,8 @@ export interface Features extends Pick<Followups, "frame" | "refresh" | "attach"
   signedOut(): void;
   /** The panel opened: drop the opener (it is consumed) and clear the badge. */
   opened(): void;
+  /** The embed widget arrived on the page: an opener that is showing steps aside, without an event. */
+  yielded(): void;
 }
 
 /**
@@ -56,6 +58,13 @@ export interface Features extends Pick<Followups, "frame" | "refresh" | "attach"
  * widget's own opener and follow-up teaser in the same corner, so the SDK never shows a second one.
  */
 const embedOnPage = (): boolean => !!document.querySelector("[data-support-chat]");
+/** That widget's page API (`window.BusymateAI`; its loader queues calls until the widget is ready). */
+const embedCall = (name: "open" | "toggle"): boolean => {
+  const api = (window as unknown as { BusymateAI?: Record<string, unknown> }).BusymateAI;
+  if (!embedOnPage() || typeof api?.[name] !== "function") return false;
+  void (api[name] as () => unknown)();
+  return true;
+};
 
 export function createFeatures(host: FeaturesHost): Features {
   let engine: OpenersEngine | null = null;
@@ -64,7 +73,6 @@ export function createFeatures(host: FeaturesHost): Features {
   let keepBadge = false;
   let raw: unknown = "";
   let alive = true;
-  let watch: MutationObserver | null = null;
   const fu = createFollowups({
     assistant: host.assistant,
     origin: host.origin,
@@ -113,16 +121,9 @@ export function createFeatures(host: FeaturesHost): Features {
     else if (keepBadge) keepBadge = false;
     else fu.setOpenerBadge(0);
     host.emit("opener", opener);
-    watch?.disconnect();
-    watch = null;
     if (!opener) {
       ui?.hide();
       return;
-    }
-    // The embed widget loaded after this opener showed (its layer is added to <body>): step aside.
-    if (typeof MutationObserver === "function") {
-      watch = new MutationObserver(() => { if (embedOnPage()) engine?.consume(); });
-      watch.observe(document.body, { childList: true });
     }
     const layer = host.layer();
     if (!builtIn || !layer) return;
@@ -209,10 +210,12 @@ export function createFeatures(host: FeaturesHost): Features {
       engine?.consume();
       fu.opened();
     },
+    yielded() {
+      engine?.consume();
+    },
     dispose() {
       alive = false;
       document.removeEventListener("visibilitychange", visible);
-      watch?.disconnect();
       engine?.dispose();
       ui?.destroy();
       fu.dispose();
@@ -256,11 +259,30 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     if (data.type === "support.chat.v1.unread" || data.type === "support.chat.v1.identity") cur.frame(data.type, data);
   }
 
-  function start(): void {
+  let watch: MutationObserver | null = null;
+  const ownFrame = (): HTMLIFrameElement | undefined => {
     const url = chat.frameUrl();
-    if (cur || !chat.mounted || !url || !(openersOn || options.unread === true)) return;
-    const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url);
-    if (!frame) return;
+    return url ? [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url) : undefined;
+  };
+  // One chat entry per page: while the embed widget's launcher layer is on the page, the SDK's own
+  // launcher is not drawn and an opener that is showing steps aside. `open()` then opens that widget.
+  function yieldToEmbed(): void {
+    const on = embedOnPage();
+    const button = ownFrame()?.closest("[data-bmai-web]")?.querySelector<HTMLButtonElement>(":scope > button");
+    if (button && button.hidden !== on) button.hidden = on;
+    if (on) cur?.yielded();
+  }
+
+  function start(): void {
+    if (!chat.mounted) return;
+    if (!watch && typeof MutationObserver === "function") {
+      // The widget's loader adds its layer to <body>: a child-list observer, never the subtree.
+      watch = new MutationObserver(yieldToEmbed);
+      watch.observe(document.body, { childList: true });
+    }
+    yieldToEmbed();
+    const frame = ownFrame();
+    if (cur || !frame || !(openersOn || options.unread === true)) return;
     iframe = frame;
     seed = null;
     const layer = frame.closest<HTMLElement>("[data-bmai-web]");
@@ -303,6 +325,8 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
   }
 
   function stop(): void {
+    watch?.disconnect();
+    watch = null;
     window.removeEventListener("message", onMessage);
     cur?.dispose();
     cur = null;
@@ -340,6 +364,8 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     cur?.closed();
     return original(...args);
   });
+  // With the embed widget on the page its chat is the one that opens; without its API, the SDK's own panel.
+  for (const name of ["open", "toggle"] as const) wrap(name, (original, args) => (embedCall(name) ? undefined : original(...args)));
   wrap("setLocale", (original, args) => {
     const ok = original(...args);
     if (ok) locale = (args[0] as string | null) ?? undefined;
