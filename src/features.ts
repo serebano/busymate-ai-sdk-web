@@ -59,10 +59,10 @@ export interface Features extends Pick<Followups, "frame" | "refresh" | "attach"
  */
 const embedOnPage = (): boolean => !!document.querySelector("[data-support-chat]");
 /** That widget's page API (`window.BusymateAI`; its loader queues calls until the widget is ready). */
-const embedCall = (name: "open" | "toggle"): boolean => {
+const embedCall = (name: "open" | "toggle" | "ask", args: unknown[]): boolean => {
   const api = (window as unknown as { BusymateAI?: Record<string, unknown> }).BusymateAI;
   if (!embedOnPage() || typeof api?.[name] !== "function") return false;
-  void (api[name] as () => unknown)();
+  void (api[name] as (...a: unknown[]) => unknown)(...args);
   return true;
 };
 
@@ -365,7 +365,9 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     return original(...args);
   });
   // With the embed widget on the page its chat is the one that opens; without its API, the SDK's own panel.
-  for (const name of ["open", "toggle"] as const) wrap(name, (original, args) => (embedCall(name) ? undefined : original(...args)));
+  for (const name of ["open", "toggle"] as const) wrap(name, (original, args) => (embedCall(name, []) ? undefined : original(...args)));
+  // `ask(text, { submit? })` is the same call on the widget: it opens its chat and sends (or only fills) the text.
+  wrap("ask", (original, args) => (typeof args[0] === "string" && args[0].trim() && embedCall("ask", args)) || original(...args));
   wrap("setLocale", (original, args) => {
     const ok = original(...args);
     if (ok) locale = (args[0] as string | null) ?? undefined;

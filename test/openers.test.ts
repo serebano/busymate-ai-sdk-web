@@ -759,6 +759,32 @@ describe("one opener per page (busymate-ai-src#7676)", () => {
     expect(chat!.isOpen()).toBe(true);
   });
 
+  it("ask() goes to the embed widget's chat with the same text and options; without its API the SDK's own panel asks", async () => {
+    embedWidget();
+    await start();
+    const api = { ask: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    expect(chat!.ask("Where is my order?")).toBe(true);
+    expect(chat!.ask("Draft only", { submit: false })).toBe(true);
+    expect(api.ask.mock.calls).toEqual([["Where is my order?"], ["Draft only", { submit: false }]]);
+    expect(chat!.isOpen()).toBe(false);
+    // Empty text is refused as ever, and never reaches the widget.
+    expect(chat!.ask("  ")).toBe(false);
+    expect(api.ask).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("BusymateAI", {});
+    expect(chat!.ask("Where is my order?")).toBe(true);
+    expect(chat!.isOpen()).toBe(true);
+  });
+
+  it("without the embed widget ask() is the SDK's own", async () => {
+    await start({ assistant: "acme", openers: false });
+    const api = { ask: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    expect(chat!.ask("Hello")).toBe(true);
+    expect(api.ask).not.toHaveBeenCalled();
+    expect(chat!.isOpen()).toBe(true);
+  });
+
   it("without the embed widget open() is the SDK's own, whatever window.BusymateAI is", async () => {
     await start({ assistant: "acme", openers: false });
     const api = { open: vi.fn() };
