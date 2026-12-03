@@ -74,10 +74,27 @@ const bubbles = () => [...document.querySelectorAll("[data-bmai-openers] .b")].m
 const chips = () => [...document.querySelectorAll<HTMLButtonElement>("[data-bmai-openers] .c")];
 const badge = () => document.querySelector("[data-bmai-badge]") as HTMLElement;
 
-describe("off by default", () => {
-  it("makes no request, no timer and no DOM work without the flag", async () => {
+describe("on by default", () => {
+  it("asks for the screen's opener with no options but the assistant", async () => {
+    await start({ assistant: "acme" });
+    expect(getCalls()).toHaveLength(1);
+    expect(chat!.opener).not.toBeNull();
+    expect(bubbles().length).toBeGreaterThan(0);
+  });
+
+  it("a workspace without a live opener (204) shows nothing and asks once per screen", async () => {
+    opener = () => new Response(null, { status: 204 });
+    await start({ assistant: "acme" });
+    expect(getCalls()).toHaveLength(1);
+    expect(chat!.opener).toBeNull();
+    expect(document.querySelector("[data-bmai-openers]")).toBeNull();
+  });
+});
+
+describe("opted out (openers: false)", () => {
+  it("makes no request, no timer and no DOM work", async () => {
     const timers = vi.spyOn(globalThis, "setTimeout");
-    chat = make({ assistant: "acme" });
+    chat = make({ assistant: "acme", openers: false });
     chat.mount();
     chat.setScreen("home");
     chat.setScreen("pricing");
@@ -662,4 +679,155 @@ it("keeps a first-visit seed while the frame issues its initial visitor token", 
   await settle();
   frame.say({ type: "busymate.ai.v1.opener.ready" });
   expect(frame.sent("busymate.ai.v1.opener")).toHaveLength(sent + 1);
+});
+
+describe("one opener per page (busymate-ai-src#7676)", () => {
+  /** What the hosted embed loader (`/embed/v1.js`) adds to the page: its launcher layer. */
+  function embedWidget(): HTMLElement {
+    const layer = document.createElement("div");
+    layer.setAttribute("data-support-chat", "acme");
+    layer.appendChild(document.createElement("button"));
+    return document.body.appendChild(layer);
+  }
+
+  it("with the embed widget already on the page: no request, no bubbles, no badge, no event", async () => {
+    embedWidget();
+    await start();
+    expect(getCalls()).toHaveLength(0);
+    expect(chat!.opener).toBeNull();
+    expect(document.querySelector("[data-bmai-openers]")).toBeNull();
+    expect(badge().hidden).toBe(true);
+    expect(eventBodies()).toHaveLength(0);
+  });
+
+  it("the embed widget arrives before the trigger fires: the opener is held, never counted", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    opener = () => json({ ...PAYLOAD, trigger: { kind: "delay", value: 5 } });
+    await start();
+    embedWidget();
+    await vi.advanceTimersByTimeAsync(6_000);
+    await settle();
+    expect(chat!.opener).toBeNull();
+    expect(document.querySelector("[data-bmai-openers] .b")).toBeNull();
+    expect(eventBodies()).toHaveLength(0);
+  });
+
+  it("the embed widget arrives while the opener shows: the SDK's stack steps aside without an event", async () => {
+    await start();
+    expect(bubbles()).toHaveLength(2);
+    embedWidget();
+    await flush(5);
+    expect(chat!.opener).toBeNull();
+    expect(bubbles()).toHaveLength(0);
+    expect(document.querySelectorAll("[data-bmai-openers] button")).toHaveLength(0);
+    expect(badge().hidden).toBe(true);
+    expect(eventBodies().map((b) => b.e)).toEqual(["shown"]);
+  });
+
+  const launcher = () => document.querySelector("[data-bmai-web] > button") as HTMLButtonElement;
+
+  it("one launcher: the SDK's own is not drawn while the embed widget is on the page, even with openers off", async () => {
+    embedWidget();
+    await start({ assistant: "acme", openers: false });
+    expect(launcher().hidden).toBe(true);
+    expect(getCalls()).toHaveLength(0);
+  });
+
+  it("the launcher yields when the widget arrives later and comes back when it goes", async () => {
+    await start({ assistant: "acme", openers: false });
+    expect(launcher().hidden).toBe(false);
+    const widget = embedWidget();
+    await flush(5);
+    expect(launcher().hidden).toBe(true);
+    widget.remove();
+    await flush(5);
+    expect(launcher().hidden).toBe(false);
+  });
+
+  it("open() and toggle() open the embed widget's chat; without its API the SDK's own panel opens", async () => {
+    embedWidget();
+    await start();
+    const api = { open: vi.fn(), toggle: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    chat!.open();
+    chat!.toggle();
+    expect(api.open).toHaveBeenCalledTimes(1);
+    expect(api.toggle).toHaveBeenCalledTimes(1);
+    expect(chat!.isOpen()).toBe(false);
+    vi.stubGlobal("BusymateAI", undefined);
+    chat!.open();
+    expect(chat!.isOpen()).toBe(true);
+  });
+
+  it("ask() goes to the embed widget's chat with the same text and options; without its API the SDK's own panel asks", async () => {
+    embedWidget();
+    await start();
+    const api = { ask: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    expect(chat!.ask("Where is my order?")).toBe(true);
+    expect(chat!.ask("Draft only", { submit: false })).toBe(true);
+    expect(api.ask.mock.calls).toEqual([["Where is my order?"], ["Draft only", { submit: false }]]);
+    expect(chat!.isOpen()).toBe(false);
+    // Empty text is refused as ever, and never reaches the widget.
+    expect(chat!.ask("  ")).toBe(false);
+    expect(api.ask).toHaveBeenCalledTimes(2);
+    vi.stubGlobal("BusymateAI", {});
+    expect(chat!.ask("Where is my order?")).toBe(true);
+    expect(chat!.isOpen()).toBe(true);
+  });
+
+  it("without the embed widget ask() is the SDK's own", async () => {
+    await start({ assistant: "acme", openers: false });
+    const api = { ask: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    expect(chat!.ask("Hello")).toBe(true);
+    expect(api.ask).not.toHaveBeenCalled();
+    expect(chat!.isOpen()).toBe(true);
+  });
+
+  it("without the embed widget open() is the SDK's own, whatever window.BusymateAI is", async () => {
+    await start({ assistant: "acme", openers: false });
+    const api = { open: vi.fn() };
+    vi.stubGlobal("BusymateAI", api);
+    chat!.open();
+    expect(api.open).not.toHaveBeenCalled();
+    expect(chat!.isOpen()).toBe(true);
+  });
+
+  it("draws one stack in the embed's order: one dismiss, the bubbles, then the chips; never a second box", async () => {
+    await start();
+    const boxes = document.querySelectorAll("[data-bmai-openers]");
+    expect(boxes).toHaveLength(1);
+    // A span: the chat stylesheet sizes every div child of the layer as the panel.
+    expect(boxes[0]!.tagName).toBe("SPAN");
+    expect([...boxes[0]!.children].map((e) => e.className)).toEqual(["x", "b", "b", "r"]);
+    expect(document.querySelectorAll("[data-bmai-openers] .x")).toHaveLength(1);
+    chat!.setScreen("pricing");
+    await settle();
+    expect(document.querySelectorAll("[data-bmai-openers]")).toHaveLength(1);
+  });
+
+  it("the dismiss, the bubbles and the stacked chips share the launcher's edge (right; left for a left launcher)", async () => {
+    const { openerStyles } = await import("../src/openers-ui.js");
+    const css = openerStyles("s1");
+    // The box sits 20px past the layer's edge with 20px of padding: its content edge is the launcher's edge.
+    expect(css).toContain("right:-20px;display:flex;flex-direction:column;align-items:flex-end");
+    expect(css).toContain("padding:16px 20px 24px");
+    expect(css).toContain('[data-side=left] [data-bmai-openers]{right:auto;left:-20px;align-items:flex-start}');
+    // One chip per line, on the same edge as the box's other children.
+    expect(css).toContain(".r{display:flex;flex-direction:column;align-items:inherit;gap:6px}");
+  });
+
+  it("a phone shows the first bubble only (the badge still counts them all)", async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 430, configurable: true });
+    try {
+      await start();
+      expect(bubbles()).toEqual(["Hi there"]);
+      expect(chips()).toHaveLength(2);
+      expect(badge().textContent).toBe("2");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    }
+  });
 });

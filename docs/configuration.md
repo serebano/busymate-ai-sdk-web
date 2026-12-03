@@ -45,7 +45,7 @@ Creating a chat validates the options and touches no DOM (safe during SSR). Call
 
 ## Optional features (`@busymate/ai-web/features`)
 
-`attach(chat, options)` adds unread follow-ups and Openers to a handle, with the same options object you gave `createBusymateChat`. It reads `openers` (`true` or `{ enabled, ui, caps, dismissLabel }`), `screen` and `unread` ([unread](unread.md), [Openers](openers.md)); the base package ignores them. Members it adds: `unread`, `onUnread(fn)`, `refreshUnread()`, `setScreen(key)`, `opener`, `onOpener(fn)`, `reportOpener(event, index?)`.
+`attach(chat, options)` adds unread follow-ups and Openers to a handle, with the same options object you gave `createBusymateChat`. It reads `openers` (on by default; `false` opts out, or `{ enabled, ui, caps, dismissLabel }` to tune), `screen` and `unread` ([unread](unread.md), [Openers](openers.md)); the base package ignores them. Members it adds: `unread`, `onUnread(fn)`, `refreshUnread()`, `setScreen(key)`, `opener`, `onOpener(fn)`, `reportOpener(event, index?)`.
 
 ## Other exports
 

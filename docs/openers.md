@@ -1,18 +1,18 @@
 # Openers: a proactive message on the screen the visitor is on
 
-An opener is a short message from your assistant, with up to four quick replies, shown above the launcher when a visitor has been on a screen for a while (or scrolled, or is leaving). A tap opens the chat with the opener already in it. Openers are **off by default**: with the flag off the SDK makes no request, starts no timer and keeps no state.
+An opener is a short message from your assistant, with up to four quick replies, shown above the launcher when a visitor has been on a screen for a while (or scrolled, or is leaving). A tap opens the chat with the opener already in it. Openers are **on by default** wherever you use the optional features entry (`attach()`); every workspace has Openers on in its Console, and a workspace with no live opener answers 204, so nothing shows (one small request per screen at most, kept for the page's life). Pass `openers: false` to opt out: the SDK then makes no request, starts no timer and keeps no state. The base package never loads any of this.
 
 ## At a glance
 
 - **You get:** one to three message bubbles, quick-reply chips, a count badge on the launcher and a dismiss button, drawn for you in launcher mode.
-- **You do:** turn Openers on once, and tell the SDK which screen the visitor is on.
+- **You do:** `attach()` the features entry (Openers are on by default), and tell the SDK which screen the visitor is on.
 - **Default caps (per browser):** 1 opener per visit, 3 per week, 7 quiet days after a dismiss. Console can override these limits and follow-up priority.
 
 ```ts
 import { createBusymateChat } from "@busymate/ai-web";
 import { attach } from "@busymate/ai-web/features";             // the optional features entry
 
-const options = { assistant: "acme", openers: true };            // (1) on once Openers is enabled in Console
+const options = { assistant: "acme" };                           // (1) Openers are on by default; `openers: false` opts out
 const chat = attach(createBusymateChat(options), options);       // same options object for both
 chat.mount();
 
@@ -27,7 +27,7 @@ Single-page apps call `setScreen()` from their router. Server-rendered sites can
 const options = {
   assistant: "acme",
   openers: {
-    enabled: true,                                     // false turns it off
+    enabled: true,                                     // false turns it off (same as `openers: false`)
     ui: true,                                          // false: draw your own (below)
     caps: { perVisit: 1, perWeek: 3, quietDaysAfterDismiss: 7 },
     dismissLabel: "Dismiss",                           // accessible name of the x button
@@ -38,6 +38,14 @@ const chat = attach(createBusymateChat(options), options);
 ```
 
 The ready-made UI is drawn in `launcher` mode only. In `panel` mode the engine runs and `onOpener` fires, but nothing is drawn.
+
+It looks like the hosted website widget's opener: white bubbles, the quick replies stacked under them, one small dismiss button above, 12px over the launcher; everything lines up on the launcher's outer edge (right, or left for a left launcher). A phone (under 480px wide) shows the first bubble only; the chat opens with all of them.
+
+## One opener per page
+
+A page shows one opener stack at most. If the page also runs the hosted website widget (the `/embed/v1.js` snippet, found by its launcher layer `[data-support-chat]`), that widget's own opener and follow-up teaser win: the SDK draws nothing, reports nothing and uses none of its caps, and `onOpener` stays `null` (your own UI gets nothing either). When the widget is already there as `attach()` starts, the SDK makes no opener request at all; when it arrives later, an opener that is showing steps aside without an event. The widget keeps its own opener pipeline (events, caps, seeded chat), so nothing is counted twice. A widget with `data-launcher="hidden"` has no layer and shows no opener, so the SDK's opener shows as usual.
+
+The same goes for the launcher: while that widget's layer is on the page the SDK's own launcher button is not drawn (it comes back if the widget goes), so the page has one chat entry. `chat.open()`, `chat.toggle()` and `chat.ask(text, { submit? })` then go to the widget's chat through `window.BusymateAI` (`ask` opens it and sends the text, or only fills the composer with `submit: false`); when that API is not there, they use the SDK's own panel, without a launcher. This applies to every chat that went through `attach()`, with Openers on or off; the base package alone does not know about the widget.
 
 ## Your own UI
 
@@ -68,7 +76,7 @@ The badge shows the larger of the unread count and the opener's message count wh
 
 ## Size and loading
 
-Openers and unread are not part of the base package: `@busymate/ai-web` is byte-for-byte what it was without them. They live in the optional entry `@busymate/ai-web/features`; a page that never imports it pays nothing. The script-tag features bundle is about 8.1 KB gzip. Bundled ESM imports keep the engine and bubbles in lazy chunks loaded only when Openers is on. To keep it off the critical path, load it yourself when you need it:
+Openers and unread are not part of the base package: `@busymate/ai-web` is byte-for-byte what it was without them. They live in the optional entry `@busymate/ai-web/features`; a page that never imports it pays nothing. The script-tag features bundle is about 8.3 KB gzip. Bundled ESM imports keep the engine and bubbles in lazy chunks loaded only when Openers is on (the default once `attach()` runs; never with `openers: false`). To keep it off the critical path, load it yourself when you need it:
 
 ```ts
 const { attach } = await import("@busymate/ai-web/features"); // bundlers split it into its own file
@@ -80,13 +88,13 @@ Script-tag users add one more tag next to the base file (it defines `window.Busy
 <script src="/vendor/busymate-ai-web-0.4.0.iife.js"></script>
 <script src="/vendor/busymate-ai-web-0.4.0.features.iife.js"></script>
 <script>
-  const options = { assistant: "acme", openers: true };
+  const options = { assistant: "acme" };
   const chat = BusymateAIWebFeatures.attach(BusymateAIWeb.createBusymateChat(options), options);
   chat.mount();
 </script>
 ```
 
-`attach()` works through the chat's public surface (its events, methods and DOM). With `openers` and `unread` off it adds the members below as inert values and does nothing else. If a lazy chunk cannot load, the feature stays off silently.
+`attach()` works through the chat's public surface (its events, methods and DOM). With `openers: false` and `unread` off it adds the members below as inert values and does nothing else. If a lazy chunk cannot load, the feature stays off silently.
 
 ## Notes for the Console
 

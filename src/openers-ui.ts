@@ -1,5 +1,5 @@
-// The ready-made Openers launcher: stacked message bubbles, quick-reply chips and a
-// dismiss button above the launcher. Loaded lazily, only when an opener is about to show.
+// The ready-made Openers launcher: one stack above the launcher (a small dismiss button,
+// the message bubbles, the quick-reply chips). Loaded lazily, only when an opener is about to show.
 import type { BusymateOpener } from "./features-types.js";
 
 export interface OpenerUiHandlers {
@@ -16,23 +16,29 @@ export interface OpenerUi {
   destroy(): void;
 }
 
+/**
+ * The same look as the hosted embed's opener (busymate.ai `/embed/v1/openers.js`): white bubbles, borderless
+ * blue chips stacked under them, one small × above, 12px over the launcher, all on the launcher's edge. The box is a span, never a div (the
+ * chat's stylesheet sizes every div child of the layer as the panel), and it only scrolls on a very short
+ * screen. Its padding is the shadows' full reach (so the scroll box never cuts one) and takes no clicks
+ * from the page or the launcher under it.
+ */
 export function openerStyles(scope: string): string {
-  const s = `[data-bmai-web="${scope}"] [data-bmai-openers]`;
+  const l = `[data-bmai-web="${scope}"]`;
+  const s = `${l} [data-bmai-openers]`;
   return [
-    `${s}{position:absolute;inset:auto 0 56px auto;height:auto;max-height:calc(100vh - 112px);max-height:calc(100dvh - 112px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:4px;box-sizing:border-box;border:0;border-radius:0;background:transparent;box-shadow:none;display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:max-content;max-width:min(320px,calc(100vw - 32px));color:#111827;font:400 max(14px,.9375rem)/1.4 ui-sans-serif,system-ui,sans-serif}`,
-    `[data-bmai-web="${scope}"][data-side=left] [data-bmai-openers]{right:auto;left:0;align-items:flex-start}`,
-    `[data-bmai-web="${scope}"][data-open] [data-bmai-openers]{display:none}`,
-    `${s}[hidden]{display:none}`,
-    `${s}>*{flex-shrink:0;max-width:100%;box-sizing:border-box}`,
-    `${s} button{overflow-wrap:anywhere;font:inherit;color:inherit;cursor:pointer;min-height:44px}`,
+    `${s}{position:absolute;bottom:calc(100% - 12px);right:-20px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:max-content;max-width:min(300px,80vw);max-height:calc(100vh - 96px);max-height:calc(100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:hidden auto;overscroll-behavior:contain;padding:16px 20px 24px;pointer-events:none;color:#111827;font:400 14px/1.4 system-ui,sans-serif}`,
+    `${l}[data-side=left] [data-bmai-openers]{right:auto;left:-20px;align-items:flex-start}`,
+    `${l}[data-open] [data-bmai-openers],${s}[hidden]{display:none}`,
+    `${s}>*{flex:none;max-width:100%;pointer-events:auto}`,
+    `${s} button{all:unset;box-sizing:border-box;cursor:pointer;overflow-wrap:anywhere;padding:10px 14px;border-radius:14px;background:#fff;box-shadow:0 4px 20px #0003;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
     `${s} button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}`,
-    `${s} .b{border:1px solid #0000001a;border-radius:18px;background:#fff;padding:10px 14px;text-align:start;box-shadow:0 4px 18px #0002;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
-    `${s} .r{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
-    `${s} .c{border:1px solid #2563eb;border-radius:999px;background:#fff;color:#1d4ed8;padding:6px 14px;min-width:44px}`,
-    `${s} .x{border:0;border-radius:999px;background:#fff;box-shadow:0 2px 10px #0002;width:44px;font-size:20px;line-height:1;padding:0}`,
-    `@keyframes bmai-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}`,
-    `@media(prefers-reduced-motion:reduce){${s} .b,${s} .r{animation:none}}`,
-    `@media(prefers-color-scheme:dark){${s}{color:#f9fafb}${s} .b,${s} .x{background:#1f2937;border-color:#ffffff22}${s} .c{background:#1f2937;border-color:#60a5fa;color:#93c5fd}}`,
+    // The chips stack under the bubble on the launcher's side: every right edge is the launcher's right edge.
+    `${s} .r{display:flex;flex-direction:column;align-items:inherit;gap:6px}`,
+    `${s} .c{padding:6px 12px;color:#2563eb}`,
+    `${s} .x{padding:2px 9px;color:#6b7280}`,
+    `@keyframes bmai-in{from{opacity:0;transform:translateY(6px)}}`,
+    `@media(prefers-reduced-motion:reduce){${s} button{animation:none}}`,
   ].join("");
 }
 
@@ -41,7 +47,7 @@ export function mountOpenerUi(layer: HTMLElement, scope: string, dismissLabel: s
   if (nonce) style.nonce = nonce;
   style.textContent = openerStyles(scope);
   document.head.appendChild(style);
-  const box = document.createElement("div");
+  const box = document.createElement("span");
   box.setAttribute("data-bmai-openers", "");
   box.setAttribute("aria-live", "polite");
   box.hidden = true;
@@ -52,6 +58,7 @@ export function mountOpenerUi(layer: HTMLElement, scope: string, dismissLabel: s
     el.type = "button";
     el.className = className;
     el.textContent = text;
+    el.dir = "auto";
     if (label) el.setAttribute("aria-label", label);
     el.style.setProperty("--i", String(index));
     el.addEventListener("click", onClick);
@@ -62,15 +69,13 @@ export function mountOpenerUi(layer: HTMLElement, scope: string, dismissLabel: s
     show(opener) {
       box.textContent = "";
       box.appendChild(make("x", "×", handlers.dismiss, 0, dismissLabel));
-      opener.messages.forEach((text, i) => box.appendChild(make("b", text, handlers.tap, i + 1)));
+      // A phone shows the first bubble only, as the embed does; the chat opens with all of them.
+      const lines = opener.messages.slice(0, window.innerWidth < 480 ? 1 : 3);
+      lines.forEach((text, i) => box.appendChild(make("b", text, handlers.tap, i + 1)));
       if (opener.quickReplies.length) {
-        const row = document.createElement("div");
+        const row = document.createElement("span");
         row.className = "r";
-        row.style.setProperty("--i", String(opener.messages.length + 1));
-        opener.quickReplies.forEach((text, i) => {
-          const chip = make("c", text, () => handlers.reply(i), 0);
-          row.appendChild(chip);
-        });
+        opener.quickReplies.forEach((text, i) => row.appendChild(make("c", text, () => handlers.reply(i), lines.length + 1)));
         box.appendChild(row);
       }
       box.scrollTop = 0;

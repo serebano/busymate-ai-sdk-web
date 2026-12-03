@@ -97,10 +97,10 @@ describe("unread from the chat frame", () => {
   });
 });
 
-describe("off by default: nothing loads", () => {
-  it("without `unread: true` or `openers` the unread chunk never loads, the badge never draws and frame messages are ignored", async () => {
+describe("opted out: nothing loads", () => {
+  it("with `openers: false` and no `unread: true` the unread chunk never loads, the badge never draws and frame messages are ignored", async () => {
     localStorage.setItem("bm_v:acme", TOKEN);
-    const frame = await mounted({ assistant: "acme" });
+    const frame = await mounted({ assistant: "acme", openers: false });
     frame.say({ type: "support.chat.v1.unread", n: 3 });
     frame.say({ type: "support.chat.v1.identity", v: "bv1.CCCCCCCCCCCCCCCC.DDDDDDDDDDDDDDDD" });
     await settle();

@@ -49,7 +49,22 @@ export interface Features extends Pick<Followups, "frame" | "refresh" | "attach"
   signedOut(): void;
   /** The panel opened: drop the opener (it is consumed) and clear the badge. */
   opened(): void;
+  /** The embed widget arrived on the page: an opener that is showing steps aside, without an event. */
+  yielded(): void;
 }
+
+/**
+ * The hosted embed widget's launcher layer (`/embed/v1.js`). A page that runs it already gets that
+ * widget's own opener and follow-up teaser in the same corner, so the SDK never shows a second one.
+ */
+const embedOnPage = (): boolean => !!document.querySelector("[data-support-chat]");
+/** That widget's page API (`window.BusymateAI`; its loader queues calls until the widget is ready). */
+const embedCall = (name: "open" | "toggle" | "ask", args: unknown[]): boolean => {
+  const api = (window as unknown as { BusymateAI?: Record<string, unknown> }).BusymateAI;
+  if (!embedOnPage() || typeof api?.[name] !== "function") return false;
+  void (api[name] as (...a: unknown[]) => unknown)(...args);
+  return true;
+};
 
 export function createFeatures(host: FeaturesHost): Features {
   let engine: OpenersEngine | null = null;
@@ -129,7 +144,8 @@ export function createFeatures(host: FeaturesHost): Features {
     );
   }
 
-  if (config) {
+  // With the embed widget already on the page there is no request at all.
+  if (config && !embedOnPage()) {
     import("./openers.js").then(
       (module) => {
         if (!alive) return;
@@ -145,7 +161,7 @@ export function createFeatures(host: FeaturesHost): Features {
           },
           returning: host.returning,
           token: () => (host.consentPending() ? null : fu.token),
-          held: (opener) => (opener.followupsWin !== false && fu.value.count > 0) || host.panelOpen() || host.mode === "inline" || host.consentPending(),
+          held: (opener) => (opener.followupsWin !== false && fu.value.count > 0) || host.panelOpen() || host.mode === "inline" || host.consentPending() || embedOnPage(),
           changed,
           openChat: host.openWith,
           holdout: host.holdout,
@@ -194,6 +210,9 @@ export function createFeatures(host: FeaturesHost): Features {
       engine?.consume();
       fu.opened();
     },
+    yielded() {
+      engine?.consume();
+    },
     dispose() {
       alive = false;
       document.removeEventListener("visibilitychange", visible);
@@ -218,7 +237,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     // A lazy-load failure of the engine or the UI is not reported: the feature just stays off.
     if (name !== "error") events.emit(name, value as never);
   };
-  const openersOn = !!options.openers && (options.openers as OpenersOptions).enabled !== false;
+  const openersOn = options.openers !== false && (options.openers as OpenersOptions | undefined)?.enabled !== false;
   const returning = VISITOR_TOKEN.test(safeGet(() => localStorage, visitorKey(chat.assistant)) ?? "");
   let consent = options.consent === "wait";
   let locale: string | undefined = options.locale;
@@ -240,11 +259,30 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     if (data.type === "support.chat.v1.unread" || data.type === "support.chat.v1.identity") cur.frame(data.type, data);
   }
 
-  function start(): void {
+  let watch: MutationObserver | null = null;
+  const ownFrame = (): HTMLIFrameElement | undefined => {
     const url = chat.frameUrl();
-    if (cur || !chat.mounted || !url || !(openersOn || options.unread === true)) return;
-    const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url);
-    if (!frame) return;
+    return url ? [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.src.split("#")[0] === url) : undefined;
+  };
+  // One chat entry per page: while the embed widget's launcher layer is on the page, the SDK's own
+  // launcher is not drawn and an opener that is showing steps aside. `open()` then opens that widget.
+  function yieldToEmbed(): void {
+    const on = embedOnPage();
+    const button = ownFrame()?.closest("[data-bmai-web]")?.querySelector<HTMLButtonElement>(":scope > button");
+    if (button && button.hidden !== on) button.hidden = on;
+    if (on) cur?.yielded();
+  }
+
+  function start(): void {
+    if (!chat.mounted) return;
+    if (!watch && typeof MutationObserver === "function") {
+      // The widget's loader adds its layer to <body>: a child-list observer, never the subtree.
+      watch = new MutationObserver(yieldToEmbed);
+      watch.observe(document.body, { childList: true });
+    }
+    yieldToEmbed();
+    const frame = ownFrame();
+    if (cur || !frame || !(openersOn || options.unread === true)) return;
     iframe = frame;
     seed = null;
     const layer = frame.closest<HTMLElement>("[data-bmai-web]");
@@ -257,7 +295,7 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
       nonce: options.nonce,
       ariaLabel: button?.getAttribute("aria-label") ?? "",
       mode: chat.mode,
-      openers: openersOn ? options.openers : undefined,
+      openers: openersOn ? options.openers ?? true : undefined,
       button: () => button,
       layer: () => layer,
       consentPending: () => consent,
@@ -287,6 +325,8 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
   }
 
   function stop(): void {
+    watch?.disconnect();
+    watch = null;
     window.removeEventListener("message", onMessage);
     cur?.dispose();
     cur = null;
@@ -324,6 +364,10 @@ export function attach(chat: BusymateChat, options: BusymateChatOptions & Featur
     cur?.closed();
     return original(...args);
   });
+  // With the embed widget on the page its chat is the one that opens; without its API, the SDK's own panel.
+  for (const name of ["open", "toggle"] as const) wrap(name, (original, args) => (embedCall(name, []) ? undefined : original(...args)));
+  // `ask(text, { submit? })` is the same call on the widget: it opens its chat and sends (or only fills) the text.
+  wrap("ask", (original, args) => (typeof args[0] === "string" && args[0].trim() && embedCall("ask", args)) || original(...args));
   wrap("setLocale", (original, args) => {
     const ok = original(...args);
     if (ok) locale = (args[0] as string | null) ?? undefined;

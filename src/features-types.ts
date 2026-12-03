@@ -66,7 +66,7 @@ export interface OpenersOptions {
 
 /** The options `attach()` reads, next to the usual `BusymateChatOptions` (pass the same object to both). */
 export interface FeaturesOptions {
-  /** `true` or an options object turns on Openers (docs/openers.md). Off by default: no request, no timer, no state. */
+  /** Openers (docs/openers.md) are on by default once `attach()` is used; `false` (or `{ enabled: false }`) opts out: no request, no timer, no state. An options object tunes them. */
   readonly openers?: boolean | OpenersOptions;
   /** The first screen key for Openers (see `setScreen()`). */
   readonly screen?: string;
