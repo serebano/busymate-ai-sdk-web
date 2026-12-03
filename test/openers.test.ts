@@ -812,7 +812,11 @@ describe("one opener per page (busymate-ai-src#7676)", () => {
     const css = openerStyles("s1");
     // The box sits 20px past the layer's edge with 20px of padding: its content edge is the launcher's edge.
     expect(css).toContain("right:-20px;display:flex;flex-direction:column;align-items:flex-end");
-    expect(css).toContain("padding:16px 20px 24px");
+    // The padding is the shadows' full reach (20px blur, 6px down), and the bubbles still end 12px over the launcher.
+    expect(css).toContain("bottom:calc(100% - 14px)");
+    expect(css).toContain("padding:14px 20px 26px");
+    // Owner 2026-12-03: one elevation (ring + contact + ambient), the hosted embed's value, on every bubble and chip.
+    expect(css).toContain("background:#fff;box-shadow:0 0 0 1px #0002,0 1px 2px #0002,0 6px 20px #0002;");
     expect(css).toContain('[data-side=left] [data-bmai-openers]{right:auto;left:-20px;align-items:flex-start}');
     // The box takes no clicks from the page, and every button takes its own back after `all:unset` (which inherits none).
     expect(css).toMatch(/\[data-bmai-openers\]\{[^}]*pointer-events:none/);

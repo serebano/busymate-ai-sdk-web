@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- **Opener bubbles read on any page background** (busymate-ai-src#7676): the bubbles, the quick-reply chips and the dismiss button now wear one soft elevation, a hairline ring, a tight contact shadow and a soft ambient one (`0 0 0 1px #0002, 0 1px 2px #0002, 0 6px 20px #0002`), the same value as the hosted website widget. A white bubble no longer melts into a white or light page. The unread badge gets the widget's 2px white ring. Shadows only: no layout change (the bubbles still end 12px over the launcher), no new request, no asset.
+- The base package is unchanged byte for byte. No change to `CONTRACT-v1.md`, `contract.json` or `src/wire.ts`.
+
 ## 0.4.0
 
 - Private opener responses bypass reusable caches; account changes cancel pending personal text and clear opener state before another visitor can see it.

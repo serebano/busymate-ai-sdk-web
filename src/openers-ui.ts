@@ -27,12 +27,14 @@ export function openerStyles(scope: string): string {
   const l = `[data-bmai-web="${scope}"]`;
   const s = `${l} [data-bmai-openers]`;
   return [
-    `${s}{position:absolute;bottom:calc(100% - 12px);right:-20px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:max-content;max-width:min(300px,80vw);max-height:calc(100vh - 96px);max-height:calc(100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:hidden auto;overscroll-behavior:contain;padding:16px 20px 24px;pointer-events:none;color:#111827;font:400 14px/1.4 system-ui,sans-serif}`,
+    `${s}{position:absolute;bottom:calc(100% - 14px);right:-20px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:max-content;max-width:min(300px,80vw);max-height:calc(100vh - 96px);max-height:calc(100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:hidden auto;overscroll-behavior:contain;padding:14px 20px 26px;pointer-events:none;color:#111827;font:400 14px/1.4 system-ui,sans-serif}`,
     `${l}[data-side=left] [data-bmai-openers]{right:auto;left:-20px;align-items:flex-start}`,
     `${l}[data-open] [data-bmai-openers],${s}[hidden]{display:none}`,
     `${s}>*{flex:none;max-width:100%}`,
+    // One elevation for every bubble, chip and the ×: a hairline ring, a tight contact shadow and a soft ambient one, so a
+    // white bubble reads on a white, grey, photo or dark page. The hosted embed's value (`/embed/v1/openers.js`, `teaser.js`).
     // `all:unset` would hand the buttons the box's `pointer-events:none` (it inherits): set it back on each one.
-    `${s} button{all:unset;pointer-events:auto;box-sizing:border-box;cursor:pointer;overflow-wrap:anywhere;padding:10px 14px;border-radius:14px;background:#fff;box-shadow:0 4px 20px #0003;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
+    `${s} button{all:unset;pointer-events:auto;box-sizing:border-box;cursor:pointer;overflow-wrap:anywhere;padding:10px 14px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px #0002,0 1px 2px #0002,0 6px 20px #0002;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
     `${s} button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}`,
     // The chips stack under the bubble on the launcher's side: every right edge is the launcher's right edge.
     `${s} .r{display:flex;flex-direction:column;align-items:inherit;gap:6px}`,

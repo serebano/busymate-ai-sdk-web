@@ -85,8 +85,8 @@ const { attach } = await import("@busymate/ai-web/features"); // bundlers split 
 Script-tag users add one more tag next to the base file (it defines `window.BusymateAIWebFeatures`, nothing else):
 
 ```html
-<script src="/vendor/busymate-ai-web-0.4.0.iife.js"></script>
-<script src="/vendor/busymate-ai-web-0.4.0.features.iife.js"></script>
+<script src="/vendor/busymate-ai-web-0.4.1.iife.js"></script>
+<script src="/vendor/busymate-ai-web-0.4.1.features.iife.js"></script>
 <script>
   const options = { assistant: "acme" };
   const chat = BusymateAIWebFeatures.attach(BusymateAIWeb.createBusymateChat(options), options);
