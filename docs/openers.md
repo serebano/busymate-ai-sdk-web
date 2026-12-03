@@ -39,7 +39,7 @@ const chat = attach(createBusymateChat(options), options);
 
 The ready-made UI is drawn in `launcher` mode only. In `panel` mode the engine runs and `onOpener` fires, but nothing is drawn.
 
-It looks like the hosted website widget's opener: white bubbles, the quick replies under them, one small dismiss button above, 12px over the launcher. A phone (under 480px wide) shows the first bubble only; the chat opens with all of them.
+It looks like the hosted website widget's opener: white bubbles, the quick replies stacked under them, one small dismiss button above, 12px over the launcher; everything lines up on the launcher's outer edge (right, or left for a left launcher). A phone (under 480px wide) shows the first bubble only; the chat opens with all of them.
 
 ## One opener per page
 

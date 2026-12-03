@@ -18,7 +18,7 @@ export interface OpenerUi {
 
 /**
  * The same look as the hosted embed's opener (busymate.ai `/embed/v1/openers.js`): white bubbles, borderless
- * blue chips under them, one small × above, 12px over the launcher. The box is a span, never a div (the
+ * blue chips stacked under them, one small × above, 12px over the launcher, all on the launcher's edge. The box is a span, never a div (the
  * chat's stylesheet sizes every div child of the layer as the panel), and it only scrolls on a very short
  * screen. Its padding is the shadows' full reach (so the scroll box never cuts one) and takes no clicks
  * from the page or the launcher under it.
@@ -33,7 +33,8 @@ export function openerStyles(scope: string): string {
     `${s}>*{flex:none;max-width:100%;pointer-events:auto}`,
     `${s} button{all:unset;box-sizing:border-box;cursor:pointer;overflow-wrap:anywhere;padding:10px 14px;border-radius:14px;background:#fff;box-shadow:0 4px 20px #0003;animation:bmai-in .24s ease-out both;animation-delay:calc(var(--i,0)*140ms)}`,
     `${s} button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}`,
-    `${s} .r{display:flex;flex-wrap:wrap;gap:6px}`,
+    // The chips stack under the bubble on the launcher's side: every right edge is the launcher's right edge.
+    `${s} .r{display:flex;flex-direction:column;align-items:inherit;gap:6px}`,
     `${s} .c{padding:6px 12px;color:#2563eb}`,
     `${s} .x{padding:2px 9px;color:#6b7280}`,
     `@keyframes bmai-in{from{opacity:0;transform:translateY(6px)}}`,

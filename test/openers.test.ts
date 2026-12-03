@@ -807,6 +807,17 @@ describe("one opener per page (busymate-ai-src#7676)", () => {
     expect(document.querySelectorAll("[data-bmai-openers]")).toHaveLength(1);
   });
 
+  it("the dismiss, the bubbles and the stacked chips share the launcher's edge (right; left for a left launcher)", async () => {
+    const { openerStyles } = await import("../src/openers-ui.js");
+    const css = openerStyles("s1");
+    // The box sits 20px past the layer's edge with 20px of padding: its content edge is the launcher's edge.
+    expect(css).toContain("right:-20px;display:flex;flex-direction:column;align-items:flex-end");
+    expect(css).toContain("padding:16px 20px 24px");
+    expect(css).toContain('[data-side=left] [data-bmai-openers]{right:auto;left:-20px;align-items:flex-start}');
+    // One chip per line, on the same edge as the box's other children.
+    expect(css).toContain(".r{display:flex;flex-direction:column;align-items:inherit;gap:6px}");
+  });
+
   it("a phone shows the first bubble only (the badge still counts them all)", async () => {
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { value: 430, configurable: true });
