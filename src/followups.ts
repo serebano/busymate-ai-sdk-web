@@ -135,7 +135,7 @@ export async function fetchUnread(origin: string, assistant: string, token: stri
 
 const BADGE_CSS = (scope: string): string => {
   const b = `[data-bmai-web="${scope}"]>button [data-bmai-badge]`;
-  return `${b}{position:absolute;top:-6px;right:-4px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:#dc2626;color:#fff;font:700 12px/20px ui-sans-serif,system-ui,sans-serif;text-align:center}${b}[hidden]{display:none}`;
+  return `${b}{position:absolute;top:-6px;right:-4px;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:#dc2626;color:#fff;font:700 12px/20px ui-sans-serif,system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #fff}${b}[hidden]{display:none}`;
 };
 
 export interface FollowupsHost {
