@@ -1,5 +1,13 @@
 # Busymate AI SDK for the Web — 0.4.1
 
+## What it is for
+
+This repository is for developers of **websites and web apps**. With it, your page shows your Busymate AI assistant's chat as a launcher, a panel or inline. Visitors ask on your site; the assistant answers from what you gave it about your business, and your team can take over the conversation. If your users sign in, the chat can know who they are.
+
+You need a Busymate AI workspace. [Try it with your website address](https://busymate.ai/try?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web), without signing up.
+
+## What is in it
+
 Official versioned web SDK for Busymate AI hosted chat: `@busymate/ai-web`. One package for every web integration: the embed (launcher, panel or inline), end-user identity linking with a server-signed token, the `busymate-ai-v1` bridge pinned to [wire contract v1](CONTRACT-v1.md), typed events with link-status reason codes, and CSP and iframe guidance.
 
 busymate.ai keeps serving the hosted chat and updates it every day. This SDK pins the page side of the wire, so those updates never change what your page sends or accepts. The plain snippet keeps working; [migration](docs/migration.md) shows how to move.
@@ -94,6 +102,21 @@ npm run build && npm run check:dist && npm run typecheck && npm run lint && npm 
 
 CI (`sdk-check`) runs that on Linux, on our k3s runners (the unit tests drive the pinned wire against a stand-in frame), packs the tarball, installs it into the React example and builds it, and checks that the ESM, CommonJS and script-tag builds load without a DOM and export the same API. The release notes record the live check against the hosted chat. CI does not certify your backend's token signing or your workspace's allowed origins.
 
-Distribution 0.4.1 speaks wire contract v1 (bridge `busymate-ai-v1`, identity `busymate.identity/v1`). The version is 0.x, not 1.0.0 like the native SDKs, because the link-status reason vocabulary reported by the hosted chat (busymate-ai-src#2069) is not settled yet; the wire itself is stable, and 1.0.0 follows once those codes land. The [release manifest](release-manifest.json) pins the contract and wire source hashes. This repository is canonical for web SDK releases; [busymate.ai documentation](https://busymate.ai/docs/guides/web-sdk?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) owns the human integration guide. See the [changelog](CHANGELOG.md) and [wire contract](CONTRACT-v1.md).
+Distribution 0.4.1 speaks wire contract v1 (bridge `busymate-ai-v1`, identity `busymate.identity/v1`). The version is 0.x, not 1.0.0 like the native SDKs, because the link-status reason vocabulary reported by the hosted chat is not settled yet; the wire itself is stable, and 1.0.0 follows once those codes land. The [release manifest](release-manifest.json) pins the contract and wire source hashes. This repository is canonical for web SDK releases; [busymate.ai documentation](https://busymate.ai/docs/guides/web-sdk?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) owns the human integration guide. See the [changelog](CHANGELOG.md) and [wire contract](CONTRACT-v1.md).
 
 Openers integration details: [screen targeting, Testing previews, caps, sound and private-answer handling](docs/openers.md). Use `setScreen("Plans")` for Console target `screen:Plans`; clear the screen when leaving it.
+
+## Part of Busymate AI
+
+[Busymate AI](https://busymate.ai?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) gives a business its own AI assistant. It answers customers on the website, in messaging apps, by email and inside the business's own apps, and hands over to a person when one is needed. The product itself is closed source; these are its public repositories:
+
+- **Start here:** [busymate-ai](https://github.com/serebano/busymate-ai), with what the product is, issues and discussions
+- **SDKs:** **Web** (this one) · [iOS](https://github.com/serebano/busymate-ai-sdk-ios) · [Android](https://github.com/serebano/busymate-ai-sdk-android) · [macOS](https://github.com/serebano/busymate-ai-sdk-macos) · [Windows](https://github.com/serebano/busymate-ai-sdk-windows) · [Linux](https://github.com/serebano/busymate-ai-sdk-linux) · [Electron](https://github.com/serebano/busymate-ai-sdk-electron) · [Tauri](https://github.com/serebano/busymate-ai-sdk-tauri) · [Verify](https://github.com/serebano/busymate-ai-sdk-verify)
+- **Plugins for AI apps:** [Claude](https://github.com/serebano/busymate-ai-plugin-anthropic) · [ChatGPT and Codex](https://github.com/serebano/busymate-ai-plugin-openai)
+- **Integrations and apps:** [Shopify app](https://github.com/serebano/busymate-ai-connector-shopify) · [Desktop app downloads](https://github.com/serebano/busymate-ai-desktop)
+
+[Documentation](https://busymate.ai/docs?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) · [SDK overview](https://busymate.ai/docs/guides/sdks?utm_source=github&utm_medium=readme&utm_campaign=busymate-ai-sdk-web) · [Report a problem](https://github.com/serebano/busymate-ai/issues/new/choose)
+
+## License
+
+[MIT](LICENSE)
