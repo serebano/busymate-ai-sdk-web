@@ -146,16 +146,15 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
 
   function postNow(message: Message): void {
     const target = iframe?.contentWindow;
-    if (target) target.postMessage(message, origin!);
+    if (!target) return;
+    target.postMessage(message, origin!);
+    if (message.type === HOST_MESSAGE.identity) link.offerPosted();
   }
 
   /** Every host → frame command takes this one seam: now when the frame listens, else queued. */
   function postToFrame(message: Message): void {
     supersede(message);
-    if (wiresReady && iframe?.contentWindow) {
-      iframe.contentWindow.postMessage(message, origin!);
-      return;
-    }
+    if (wiresReady && iframe?.contentWindow) return postNow(message);
     queue.push(message);
     if (queue.length > QUEUE_MAX) queue.shift();
   }

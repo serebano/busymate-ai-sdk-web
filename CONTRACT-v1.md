@@ -77,7 +77,7 @@ delegated.
 | `busymate.ai.v1.resize_end` | — | Persists the size (`bm_widget_size:<assistant>`). |
 | `busymate.ai.v1.resizable_request` | — | Flushes the queue; answers `resizable`. |
 | `busymate.ai.v1.session_ended` | `sessionId` | Emits `sessionEnded`. |
-| `busymate.identity.v1.ack` | `v:1`, `outcome` | `identified` / `anonymous` / `rejected:<code>`: drives link status. Declared by the hosted identity contract; the frame does not emit it yet. |
+| `busymate.identity.v1.ack` | `v:1`, `outcome` | `identified` / `anonymous` / `rejected:<code>`: drives link status. The chat sends it after a launch; an identity that leaves the running session as it is may get no answer. |
 | `bmai:pip:prepare` | — | Declined with `bmai:pip:ready {ok:false, reason:"blocked"}`: the floating picture-in-picture window needs the hosted loader's helper, which this SDK version does not load. |
 
 Every message from the pinned frame whose type starts with `busymate.` is also
@@ -170,7 +170,7 @@ a token, nonce or account id.
 | failed | `mint_timeout` | The provider did not settle within 15 s. |
 | failed | `invalid_identity` | The provider returned something other than `{ token, nonce }` or null. |
 | failed | `nonce_mismatch` | Your endpoint did not echo the nonce (`mintFromEndpoint`). |
-| failed | `not_verified` | A token was offered but the chat stayed anonymous for 6 s: the hosted verifier refused it (claims, JWKS, clock skew). The Console's linking timeline names the cause. |
+| failed | `not_verified` | The chat did not confirm an identity posted to it within 6 s: the hosted verifier refused it (claims, JWKS, clock skew) or the chat could not apply it. The limit starts when the identity is posted, not while it waits for the frame, and a later `ready` or `ack` still moves the status. A chat that already reported a verified identity may answer a good refresh with nothing, so the status then returns to `linked` instead. The Console's linking timeline names the cause. |
 | failed | `origin_not_allowed` | `/api/embed-status` says this page may not frame the chat. |
 | failed | *code* | `source: frame`: the code after `rejected:` in `busymate.identity.v1.ack`, from the hosted verifier. The vocabulary is owned by the account-linking work (busymate-ai-src#2069). |
 

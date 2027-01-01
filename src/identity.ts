@@ -8,7 +8,7 @@ export const DEFAULT_IDENTITY_BUDGET_MS = 1_500;
 export const PROVIDER_HARD_TIMEOUT_MS = 15_000;
 /** With no provider, a parked ask is answered `not_signed_in` after this long (a provider set later still upgrades in place). */
 export const PARKED_ASK_MS = 250;
-/** After an offer, how long the chat may stay anonymous before the link is reported `not_verified`. */
+/** How long the chat may leave a posted offer unconfirmed before the link is reported `not_verified`. */
 export const VERIFY_GRACE_MS = 6_000;
 
 type Message = Record<string, unknown> & { type: string };
@@ -74,6 +74,8 @@ export class IdentityLink {
   private currentToken: string | null = null;
   private parkedAsk: { reason: IdentityAskReason; deadlineAt?: number } | null = null;
   private verifyTimer: unknown = null;
+  /** The chat said it holds a verified identity. */
+  private verified = false;
   private statusValue: LinkStatus;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -127,6 +129,13 @@ export class IdentityLink {
   /** The frame document was replaced: it holds no identity until it asks or is offered one. */
   frameReplaced(): void {
     this.currentToken = null;
+    this.verified = false;
+    this.cancelVerify();
+  }
+
+  /** An offered identity reached the frame (not merely queued): the chat now has `VERIFY_GRACE_MS` to answer. */
+  offerPosted(): void {
+    if (!this.disposed) this.startVerify();
   }
 
   setProvider(provider: IdentityProvider | null, account?: (() => string | null | undefined) | null): void {
@@ -262,6 +271,7 @@ export class IdentityLink {
 
   /** The chat posted `ready` with the session's visitor kind. */
   ready(visitorKind: string): void {
+    this.verified = visitorKind === "identified";
     // A held identity the frame never asked for is offered now.
     const held = this.launchIdentity;
     if (held) {
@@ -291,10 +301,13 @@ export class IdentityLink {
     if (typeof outcome !== "string") return;
     if (outcome === "identified") return this.ready("identified");
     if (outcome === "anonymous") {
+      this.verified = false;
+      this.cancelVerify();
       if (this.statusValue.state !== "failed") this.setStatus("unlinked", "anonymous", "frame");
       return;
     }
     if (outcome.startsWith("rejected:")) {
+      this.verified = false;
       this.cancelVerify();
       const code = outcome.slice("rejected:".length) || "rejected";
       this.setStatus("failed", code, "frame", outcome);
@@ -398,6 +411,7 @@ export class IdentityLink {
     this.launchIdentity = null;
     this.nextGeneration();
     this.cancelVerify();
+    this.verified = false;
     this.options.send({ type: HOST_MESSAGE.identityRevoked, v: 1, reason });
     this.currentToken = null;
     this.setStatus("unlinked", reason, "sdk");
@@ -411,12 +425,15 @@ export class IdentityLink {
     this.cancelVerify();
     this.verifyTimer = this.setTimer(() => {
       this.verifyTimer = null;
-      if (this.statusValue.state !== "linking") return;
+      const { state, reason } = this.statusValue;
+      if (state !== "linking" || reason !== "identity_offered") return;
+      // A chat that already holds a verified identity answers a good refresh with nothing.
+      if (this.verified) return this.setStatus("linked", "identified", "sdk", "the chat kept the identity it had verified");
       this.setStatus(
         "failed",
         "not_verified",
         "sdk",
-        "an identity was offered but the chat stayed anonymous: check the token claims, your JWKS and clock skew (Console linking timeline)",
+        "an identity was offered and the chat did not confirm it: check the token claims, your JWKS and clock skew (Console linking timeline)",
       );
     }, VERIFY_GRACE_MS);
   }
