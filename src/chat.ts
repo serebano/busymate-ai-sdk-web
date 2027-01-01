@@ -388,7 +388,8 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
 
   /**
    * Has the response for the chat page arrived? From outside, a cross-origin frame shows exactly this:
-   * its document is the browser's own empty page until then, and out of reach afterwards.
+   * its document is the browser's own empty page until then, and out of reach afterwards. Firefox shows its
+   * error page the same way and without a `load`, so an arrival counts only when the preflight did not fail.
    */
   function frameArrived(): boolean {
     const page = iframe?.contentDocument;
@@ -400,7 +401,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (!awaitingFrame()) return false;
     let until = loadedAt + FRAME_START_MS;
     if (!iframeLoaded) {
-      const phase = frameArrived() ? "loading" : "waiting";
+      const phase = frameArrived() && !preflightFailed ? "loading" : "waiting";
       if (!slowReported) {
         slowReported = true;
         emitter.emit("frameSlow", { phase });

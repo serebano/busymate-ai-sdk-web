@@ -21,14 +21,14 @@ Listeners are typed (`BusymateChatEvents`). A throwing listener is logged and ne
 
 ## Slow or dead
 
-The chat runs in a frame on another origin, so your page cannot see its download progress or an HTTP status. It can see three things: that the response has arrived (the frame is no longer the browser's own empty page), that the page finished loading (`load`), and that the chat said its first word. The SDK decides with these:
+The chat runs in a frame on another origin, so your page cannot see its download progress or an HTTP status. It can see three things: that a response has arrived (the frame is no longer the browser's own empty page; a browser error page looks the same, so the SDK believes it only when its preflight request got through), that the page finished loading (`load`), and that the chat said its first word. The SDK decides with these:
 
 | What happens | What you get |
 |---|---|
 | The chat origin cannot be reached, and the frame loaded (an error page) | `frame_silent` 3 s after that load |
 | The frame loaded early and stays silent: blocked by a policy, or the page is broken | `frame_silent` 12 s after opening |
 | No response at all after 12 s | `frameSlow` with `phase: "waiting"`, then `frame_silent` at once. A slow host and a dead one look the same from outside. If the host still answers, `ready` follows. |
-| The page is still downloading after 12 s (a slow connection) | `frameSlow` with `phase: "loading"` and no error. `frame_silent` comes only when the page stays silent for 6 s after it loaded, or is not loaded 60 s after opening. |
+| The page is still downloading after 12 s (a slow connection, or a download that broke off: your page cannot tell them apart) | `frameSlow` with `phase: "loading"` and no error. `frame_silent` comes only when the page stays silent for 6 s after it loaded, or is not loaded 60 s after opening. |
 
 So keep the panel open on `frameSlow`, and keep your fallback (a link, a full-page chat) on `frame_silent`:
 
@@ -40,6 +40,8 @@ chat.on("error", ({ code }) => {
   if (code === "frame_silent") showFallbackLink();
 });
 ```
+
+The `connect-src` of your page's Content Security Policy must allow the chat origin (see [CSP](csp.md)); otherwise the preflight fails and a slow download is reported after 12 s.
 
 With `preflight: false` the SDK does not watch the frame: neither event is sent.
 

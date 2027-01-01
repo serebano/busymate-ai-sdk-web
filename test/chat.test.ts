@@ -440,13 +440,15 @@ describe("a chat page that is slow to arrive", () => {
     expect(slow).toEqual([]);
   });
 
-  it("an unreachable origin is still reported 3 s after a late load", async () => {
-    const { errors, frame } = opened(unreachable);
+  // Firefox puts its error page in the frame without a `load`: from outside that looks like a page that has begun to arrive.
+  it("an unreachable origin is never taken for a download: 12 s as before", async () => {
+    const { errors, slow, frame } = opened(unreachable);
     frame.arrive();
-    await vi.advanceTimersByTimeAsync(15_000);
-    load(frame);
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(errors.map((e) => e.message)).toEqual([`The chat frame has not answered and ${ORIGIN} could not be reached.`]);
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect([errors, slow]).toEqual([[], []]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(slow).toEqual(["waiting"]);
+    expect(errors).toEqual(silent(12));
   });
 
   it("reads a chat served from the page's own origin by its address", async () => {

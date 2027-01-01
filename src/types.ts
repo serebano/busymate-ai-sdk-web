@@ -195,7 +195,7 @@ export interface ErrorEvent {
 export interface FrameSlowEvent {
   /**
    * `loading`: the chat page has begun to arrive and is still downloading. Keep the panel open.
-   * `waiting`: no response yet. A slow host and a dead one look the same from your page, so `frame_silent` follows.
+   * `waiting`: no sign that it is on its way. A slow host and a dead one look the same from your page, so `frame_silent` follows.
    */
   readonly phase: "loading" | "waiting";
 }
