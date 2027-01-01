@@ -200,9 +200,9 @@ fires no `load` for an unreachable frame, the 12 s stay.
 
 Since 0.6.0 a chat page that is still downloading after those 12 s is not
 silent: its response has arrived (the frame has left the initial `about:blank`),
-the preflight did not fail and `load` has not fired. `frame_silent` then waits for 6 s of silence after
-`load`, at most until 60 s after the opening. A frame with no response after
-12 s is reported as before.
+the preflight did not fail and `load` has not fired. `frame_silent` then follows
+6 s of silence after `load`, or 60 s after the opening when `load` has still not
+fired. A frame with no response after 12 s is reported as before.
 
 ## Compatibility promise
 

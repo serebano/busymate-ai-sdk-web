@@ -2,7 +2,7 @@
 
 ## 0.6.0
 
-- **A slow connection is no longer reported as a dead chat**: when the chat page is still downloading 12 s after opening, `frame_silent` waits for 6 s of silence after the page has loaded, at most until 60 s after opening. Before, a page that opens its full-page chat on `frame_silent` did so in the middle of the download.
+- **A slow connection is no longer reported as a dead chat**: when the chat page is still downloading 12 s after opening, `frame_silent` comes only after 6 s of silence once the page has loaded, or 60 s after opening when it has still not loaded. Before, a page that opens its full-page chat on `frame_silent` did so in the middle of the download.
 - **New event `frameSlow`** `{ phase: "loading" | "waiting" }`, a hint and not an error: an open chat is not there after 12 s and its page has not finished loading. `loading` = the page is on its way, `waiting` = the host has not answered yet.
 - Unchanged: a blocked frame, an unreachable chat origin, a broken page and a host that does not answer are reported as `frame_silent` at the same moment as before (3 s after the frame's load, or 12 s after opening). From outside, a host that does not answer yet cannot be told from a dead one, and a download that breaks off midway looks like a slow one: that one is now reported after 60 s. See "Slow or dead" in `docs/events.md`.
 - No new request. Contract v1, text only: when `frame_silent` is reported (`CONTRACT-v1.md`). No change to `contract.json` or `src/wire.ts`.

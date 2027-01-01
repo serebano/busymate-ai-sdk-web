@@ -396,7 +396,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     return !page || page.URL !== "about:blank";
   }
 
-  /** True when the chat page is demonstrably on its way: the wait is extended, never beyond its limit. */
+  /** True when the chat page is demonstrably on its way: the wait is extended, and a page that does not finish loading has a limit. */
   function keepWaiting(): boolean {
     if (!awaitingFrame()) return false;
     let until = loadedAt + FRAME_START_MS;
