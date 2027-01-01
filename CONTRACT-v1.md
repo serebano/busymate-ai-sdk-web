@@ -198,6 +198,12 @@ load instead (since 0.5.0). A failed preflight alone is never an error, and one
 refused by your page's own `connect-src` policy is ignored. Where a browser
 fires no `load` for an unreachable frame, the 12 s stay.
 
+Since 0.6.0 a chat page that is still downloading after those 12 s is not
+silent: its response has arrived (the frame has left the initial `about:blank`)
+and `load` has not fired. `frame_silent` then waits for 6 s of silence after
+`load`, at most until 60 s after the opening. A frame with no response after
+12 s is reported as before.
+
 ## Compatibility promise
 
 - Every SDK release keeps this wire. Breaking it requires `CONTRACT-v2.md`, a

@@ -192,6 +192,14 @@ export interface ErrorEvent {
   readonly message: string;
 }
 
+export interface FrameSlowEvent {
+  /**
+   * `loading`: the chat page has begun to arrive and is still downloading. Keep the panel open.
+   * `waiting`: no response yet. A slow host and a dead one look the same from your page, so `frame_silent` follows.
+   */
+  readonly phase: "loading" | "waiting";
+}
+
 /** Every event the SDK emits, by name. */
 export interface BusymateChatEvents {
   ready: ReadyEvent;
@@ -203,6 +211,8 @@ export interface BusymateChatEvents {
   navigate: { readonly href: string };
   signInRequest: { readonly url: string };
   sessionEnded: { readonly sessionId?: string };
+  /** An open chat is not there after 12 s and its page has not finished loading. A hint, not an error. */
+  frameSlow: FrameSlowEvent;
   error: ErrorEvent;
 }
 

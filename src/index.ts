@@ -33,6 +33,7 @@ export type {
   ChatMode,
   DockSide,
   ErrorEvent,
+  FrameSlowEvent,
   IdentityProvider,
   IdentityRequest,
   KnownLinkReason,

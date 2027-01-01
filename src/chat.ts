@@ -49,6 +49,10 @@ const QUEUE_MAX = 8;
 const FRAME_SILENT_MS = 12_000;
 /** The shorter wait after a frame load, when the preflight could not reach the chat origin at all. */
 const FRAME_UNREACHABLE_MS = 3_000;
+/** A chat page that is still downloading is waited for this long after the open. */
+const FRAME_LOADING_MAX_MS = 60_000;
+/** A chat page that loaded late has this long to start and say its first word. */
+const FRAME_START_MS = 6_000;
 /** Panels are resizable above this width; at or below 520 px the panel is full-screen. */
 const RESIZE_MOBILE_MAX = 640;
 const FULLSCREEN_MAX = 520;
@@ -110,6 +114,9 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   let frameSpoke = false;
   let frameChecked: boolean | null = null;
   let silentTimer: ReturnType<typeof setTimeout> | null = null;
+  let watchedAt = 0;
+  let loadedAt = 0;
+  let slowReported = false;
   let preflightFailed = false;
   let preflightBlocked = false; // by the host page's own CSP
   let queue: Message[] = [];
@@ -360,26 +367,57 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
         hastenSilence();
       });
     }
-    armSilence();
+    watchedAt = performance.now();
+    slowReported = false;
+    armSilence(FRAME_SILENT_MS);
     hastenSilence();
   }
 
-  function armSilence(unreachable = false): void {
+  function armSilence(ms: number, unreachable = false): void {
     if (silentTimer) clearTimeout(silentTimer);
-    silentTimer = setTimeout(
-      () => {
-        silentTimer = null;
-        if (frameSpoke || !mounted || (floating && !open)) return;
-        const why = unreachable ? `and ${origin} could not be reached` : `for ${FRAME_SILENT_MS / 1000} s`;
-        emitter.emit("error", { code: "frame_silent", message: `The chat frame has not answered ${why}.` });
-      },
-      unreachable ? FRAME_UNREACHABLE_MS : FRAME_SILENT_MS,
-    );
+    silentTimer = setTimeout(() => {
+      silentTimer = null;
+      if (!unreachable && keepWaiting()) return;
+      if (!awaitingFrame()) return;
+      const why = unreachable ? `and ${origin} could not be reached` : `for ${Math.round((performance.now() - watchedAt) / 1000)} s`;
+      emitter.emit("error", { code: "frame_silent", message: `The chat frame has not answered ${why}.` });
+    }, ms);
+  }
+
+  const awaitingFrame = (): boolean => mounted && open && !frameSpoke;
+
+  /**
+   * Has the response for the chat page arrived? From outside, a cross-origin frame shows exactly this:
+   * its document is the browser's own empty page until then, and out of reach afterwards.
+   */
+  function frameArrived(): boolean {
+    const page = iframe?.contentDocument;
+    return !page || page.URL !== "about:blank";
+  }
+
+  /** True when the chat page is demonstrably on its way: the wait is extended, never beyond its limit. */
+  function keepWaiting(): boolean {
+    if (!awaitingFrame()) return false;
+    let until = loadedAt + FRAME_START_MS;
+    if (!iframeLoaded) {
+      const phase = frameArrived() ? "loading" : "waiting";
+      if (!slowReported) {
+        slowReported = true;
+        emitter.emit("frameSlow", { phase });
+      }
+      if (phase === "waiting") return false;
+      until = watchedAt + FRAME_LOADING_MAX_MS;
+    }
+    const rest = until - performance.now();
+    if (rest > 0) armSilence(rest);
+    return rest > 0;
   }
 
   /** A failed preflight only shortens the wait for a loaded frame; alone it is never an error. */
   function hastenSilence(): void {
-    if (silentTimer && preflightFailed && !preflightBlocked && iframeLoaded) armSilence(true);
+    if (!silentTimer || !iframeLoaded) return;
+    if (preflightFailed && !preflightBlocked) armSilence(FRAME_UNREACHABLE_MS, true);
+    else if (slowReported) armSilence(loadedAt + FRAME_START_MS - performance.now());
   }
 
   /** The page's own `connect-src` can block the preflight while the frame works: that says nothing about the frame. */
@@ -388,7 +426,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     const blocked = event.blockedURI;
     if (event.disposition === "report" || !directive.startsWith("connect-src") || (blocked !== origin && !blocked.startsWith(origin + "/"))) return;
     preflightBlocked = true;
-    if (silentTimer) armSilence();
+    if (silentTimer) armSilence(FRAME_SILENT_MS);
   }
 
   // ── frame → host ─────────────────────────────────────────────────────────
@@ -555,6 +593,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     iframe.loading = floating ? "lazy" : "eager";
     iframe.addEventListener("load", () => {
       iframeLoaded = true;
+      loadedAt = performance.now();
       publishResizable();
       hastenSilence();
       if (postedKeyboardInset > 0) postNow({ type: HOST_MESSAGE.keyboard, inset: postedKeyboardInset });

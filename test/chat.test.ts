@@ -30,7 +30,7 @@ describe("options", () => {
   it("defaults the origin to https://<assistant>.busymate.ai and reports versions", () => {
     chat = createBusymateChat({ assistant: "acme" });
     expect(chat.origin).toBe(ORIGIN);
-    expect(chat.version).toBe("0.5.0");
+    expect(chat.version).toBe("0.6.0");
     expect(chat.contractVersion).toBe(1);
     expect(chat.mode).toBe("launcher");
   });
@@ -251,27 +251,33 @@ describe("embed preflight", () => {
   });
 });
 
-describe("embed preflight that cannot reach the chat origin", () => {
-  // happy-dom loads every iframe by itself; here only the test's own `load` reaches the chat.
-  const holdAutoLoad = (event: Event) => {
-    if (!event.bubbles) event.stopImmediatePropagation();
-  };
+// happy-dom loads every iframe by itself; here only the test's own `load` reaches the chat.
+const holdAutoLoad = (event: Event) => {
+  if (!event.bubbles) event.stopImmediatePropagation();
+};
+function holdLoads(): void {
   beforeEach(() => document.addEventListener("load", holdAutoLoad, true));
   afterEach(() => document.removeEventListener("load", holdAutoLoad, true));
+}
 
-  /** Mount and open with fake timers; `errors` collects `error` events. */
-  function opened(preflight: () => Promise<Response>) {
-    vi.useFakeTimers();
-    vi.stubGlobal("fetch", vi.fn(preflight));
-    chat = createBusymateChat({ assistant: "acme" });
-    const errors: Array<{ code: string; message: string }> = [];
-    chat.on("error", (e) => errors.push(e));
-    chat.mount();
-    chat.open();
-    return { errors, frame: fakeFrame() };
-  }
-  const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
-  const load = (frame: ReturnType<typeof fakeFrame>) => frame.iframe.dispatchEvent(new Event("load", { bubbles: true }));
+/** Mount and open with fake timers; `errors` collects `error` events, `slow` the `frameSlow` ones. */
+function opened(preflight: () => Promise<Response>) {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", vi.fn(preflight));
+  chat = createBusymateChat({ assistant: "acme" });
+  const errors: Array<{ code: string; message: string }> = [];
+  chat.on("error", (e) => errors.push(e));
+  const slow: string[] = [];
+  chat.on("frameSlow", (e) => slow.push(e.phase));
+  chat.mount();
+  chat.open();
+  return { errors, slow, frame: fakeFrame() };
+}
+const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+const load = (frame: ReturnType<typeof fakeFrame>) => frame.iframe.dispatchEvent(new Event("load", { bubbles: true }));
+
+describe("embed preflight that cannot reach the chat origin", () => {
+  holdLoads();
 
   function violate(blockedURI: string, effectiveDirective = "connect-src", disposition = "enforce"): void {
     const event = new Event("securitypolicyviolation");
@@ -351,5 +357,130 @@ describe("embed preflight that cannot reach the chat origin", () => {
     load(frame);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(errors.map((e) => e.code)).toEqual(["frame_silent"]);
+  });
+});
+
+describe("a chat page that is slow to arrive", () => {
+  holdLoads();
+  const answered = async () => new Response(JSON.stringify({ frameable: true }), { status: 200 });
+  const ready = { type: "busymate.ai.v1.ready", visitorKind: "anonymous" };
+  const silent = (seconds: number) => [{ code: "frame_silent", message: `The chat frame has not answered for ${seconds} s.` }];
+
+  it("is not silent while it downloads: frameSlow at 12 s, no error, then ready", async () => {
+    const { errors, slow, frame } = opened(answered);
+    await vi.advanceTimersByTimeAsync(400);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(11_599);
+    expect(slow).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(slow).toEqual(["loading"]);
+    await vi.advanceTimersByTimeAsync(8_000);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(5_000);
+    frame.say(ready);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(errors).toEqual([]);
+    expect(slow).toEqual(["loading"]);
+  });
+
+  it("is reported once when it has loaded late and then says nothing", async () => {
+    const { errors, frame } = opened(answered);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(20_000);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(errors).toEqual(silent(26));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("gets its time to start when the load came just before the 12 s", async () => {
+    const { errors, slow, frame } = opened(answered);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(11_000);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(errors).toEqual(silent(17));
+    expect(slow).toEqual([]);
+  });
+
+  it("is reported after 60 s when the download never ends", async () => {
+    const { errors, frame } = opened(answered);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(errors).toEqual(silent(60));
+  });
+
+  it("is reported at 12 s as before when no response has arrived, after frameSlow says so", async () => {
+    const { errors, slow, frame } = opened(answered);
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect([errors, slow]).toEqual([[], []]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(slow).toEqual(["waiting"]);
+    expect(errors).toEqual(silent(12));
+    frame.arrive();
+    load(frame);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("a loaded but dead page is reported at 12 s as before, without frameSlow", async () => {
+    const { errors, slow, frame } = opened(answered);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(1_000);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(errors).toEqual(silent(12));
+    expect(slow).toEqual([]);
+  });
+
+  it("an unreachable origin is still reported 3 s after a late load", async () => {
+    const { errors, frame } = opened(unreachable);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(15_000);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(errors.map((e) => e.message)).toEqual([`The chat frame has not answered and ${ORIGIN} could not be reached.`]);
+  });
+
+  it("reads a chat served from the page's own origin by its address", async () => {
+    const { errors, slow, frame } = opened(answered);
+    Object.defineProperty(frame.iframe, "contentDocument", { configurable: true, get: () => ({ URL: `${ORIGIN}/chat/w/acme` }) });
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(slow).toEqual(["loading"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a frameSlow handler that closes or unmounts the chat gets no error afterwards", async () => {
+    for (const leave of ["close", "unmount"] as const) {
+      const { errors, slow } = opened(answered);
+      chat!.on("frameSlow", () => chat![leave]());
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(slow).toEqual(["waiting"]);
+      expect(errors).toEqual([]);
+      cleanup(chat);
+      chat = null;
+    }
+  });
+
+  it("closed and opened again, the wait starts again", async () => {
+    const { errors, slow, frame } = opened(answered);
+    frame.arrive();
+    await vi.advanceTimersByTimeAsync(30_000);
+    chat!.close();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(errors).toEqual([]);
+    chat!.open();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(slow).toEqual(["loading", "loading"]);
+    expect(errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(48_000);
+    expect(errors).toEqual(silent(60));
   });
 });
