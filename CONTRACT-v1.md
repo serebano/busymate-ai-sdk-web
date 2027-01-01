@@ -39,10 +39,13 @@ https://<origin>/chat/w/<assistant>?channel=embed&bridge=busymate-ai-v1&host=<pa
 | `host`, `page` | `location.origin` and `location.pathname` of your page. The frame prefers `location.ancestorOrigins[0]` where the browser has it; `host` is the fallback and is never more trusted than that. No query, no fragment. |
 | `locale` | Optional first-paint locale (BCP 47). |
 | `instance` | Optional; a new value is a guaranteed new session. The SDK does not set it on a normal launch. |
-| Fragment | Never sent in a request, a `Referer` or an access log. `bmai_visitor` is the durable first-party visitor token; `bmai_token`/`bmai_nonce` an optional one-time launch assertion (an identity given before mount, or the sign-in return). |
+| Fragment | Never sent in a request, a `Referer` or an access log. `bmai_visitor` is the durable first-party visitor token; `bmai_token`/`bmai_nonce` an optional one-time launch assertion (an identity given before mount, or the sign-in return). An `fpToken` is never put here. |
 
 Attributes: `sandbox="allow-scripts allow-forms allow-same-origin"`,
-`allow="tools; microphone; autoplay"`, `referrerpolicy="strict-origin-when-cross-origin"`.
+`allow="tools; microphone; autoplay; clipboard-write"`, `referrerpolicy="strict-origin-when-cross-origin"`.
+Each `allow` feature goes to the frame's own origin only. `clipboard-write`
+(since 0.5.0) makes the chat's copy buttons work; `clipboard-read` is not
+delegated.
 
 ## Transport and trust
 
@@ -74,7 +77,7 @@ Attributes: `sandbox="allow-scripts allow-forms allow-same-origin"`,
 | `busymate.ai.v1.resize_end` | — | Persists the size (`bm_widget_size:<assistant>`). |
 | `busymate.ai.v1.resizable_request` | — | Flushes the queue; answers `resizable`. |
 | `busymate.ai.v1.session_ended` | `sessionId` | Emits `sessionEnded`. |
-| `busymate.identity.v1.ack` | `v:1`, `outcome` | `identified` / `anonymous` / `rejected:<code>`: drives link status. Declared by the hosted identity contract; the frame does not emit it yet. |
+| `busymate.identity.v1.ack` | `v:1`, `outcome` | `identified` / `anonymous` / `rejected:<code>`: drives link status. The chat sends it after a launch; an identity that leaves the running session as it is may get no answer. |
 | `bmai:pip:prepare` | — | Declined with `bmai:pip:ready {ok:false, reason:"blocked"}`: the floating picture-in-picture window needs the hosted loader's helper, which this SDK version does not load. |
 
 Every message from the pinned frame whose type starts with `busymate.` is also
@@ -84,7 +87,7 @@ emitted as a `message` event, including types this version does not act on.
 
 | Type | Fields | When |
 |---|---|---|
-| `busymate.ai.v1.identity` | `token`, `nonce`, `hc` | Here is the visitor: an answer to an ask, or an in-place offer (`identify`, `identityChanged`, `switchAccount`, a late answer). |
+| `busymate.ai.v1.identity` | `token`, `nonce`, `hc`, optional `fpToken` | Here is the visitor: an answer to an ask, or an in-place offer (`identify`, `identityChanged`, `switchAccount`, a late answer). |
 | `busymate.identity.v1.unavailable` | `v:1`, `reason`, `hc` | I cannot name anyone: `not_signed_in` (provider returned null, or `account()` is null), `mint_failed` (provider threw), `unsupported` (no answer within the frame's deadline: continue with what you hold; a late identity still upgrades in place). |
 | `busymate.identity.v1.revoked` | `v:1`, `reason` | `signed_out`, `switched` or `expired`: the frame drops the verified identity, ends the session and clears the previous person's transcript, in place. |
 | `busymate.ai.v1.ask` | `requestId`, `prompt`, `submit?` | `ask(text, { submit })`. |
@@ -102,13 +105,16 @@ emitted as a `message` event, including types this version does not act on.
 Your provider (`getIdentity`) receives `{ nonce, reason }`: a fresh 256-bit
 random nonce and why the chat asks (`launch`, `restart`, `refresh`, `resume`,
 `reconnect`, `retry`; the SDK's own calls use `changed`, `switch`). It returns
-a fresh `{ token, nonce }` from your backend, `null` when signed out, or throws.
+a fresh `{ token, nonce }` (optionally with `fpToken`, below) from your backend,
+`null` when signed out, or throws.
 
 1. If `account()` is configured and returns a different account than at the
    last ask, the SDK first sends `revoked` (`switched`, or `signed_out` for
    null). Signed out answers `unavailable: not_signed_in` without calling the provider.
 2. A one-time identity already held (the sign-in return fragment, or
-   `identify()` before mount) rides the frame URL fragment instead.
+   `identify()` before mount) rides the frame URL fragment instead. One that
+   carries `fpToken` does not: it stays held and answers the frame's ask by
+   message.
 3. With no provider set, the ask is parked and answered (as an in-place offer)
    the moment `setIdentityProvider()` is called.
 4. Otherwise the provider is called. The SDK answers within
@@ -121,6 +127,25 @@ Your backend signs an ES256 JWT with `iss`, `aud`, your workspace claim, `sub`
 (your stable user id, never an email), the `nonce`, a unique `jti`, and
 `exp − iat` ≤ 120 s, and publishes the public key at `/.well-known/jwks.json`.
 See <https://busymate.ai/docs/guides/identity-backend-signing>.
+
+### Operator token (`fpToken`, since 0.5.0)
+
+An optional field of an identity, for **the host's own operators only** (your
+staff, signed in to your site): their own short-lived first-party access token,
+at most 6000 characters. Never a customer's or a visitor's token, and never a
+key of your backend. Leave it out when unsure.
+
+- It is posted only in `busymate.ai.v1.identity`, to the frame's window at the
+  exact `<origin>`. It is never put on a URL, stored, logged, or placed in an
+  event or an error.
+- A value that is not a string, is empty or is longer than 6000 characters is
+  dropped; the identity is sent without it.
+- A newer identity replaces one not yet posted, and `identify()` of the same
+  token without `fpToken` takes it off a queued message. Sign-out and account
+  switch drop a held or queued identity.
+- The chat takes it when it starts a session for the identity (first launch or a
+  switch to another person). Once it has it, a later identity for the same
+  person does not change or remove it; `revoked` does.
 
 ## Link status
 
@@ -145,7 +170,7 @@ a token, nonce or account id.
 | failed | `mint_timeout` | The provider did not settle within 15 s. |
 | failed | `invalid_identity` | The provider returned something other than `{ token, nonce }` or null. |
 | failed | `nonce_mismatch` | Your endpoint did not echo the nonce (`mintFromEndpoint`). |
-| failed | `not_verified` | A token was offered but the chat stayed anonymous for 6 s: the hosted verifier refused it (claims, JWKS, clock skew). The Console's linking timeline names the cause. |
+| failed | `not_verified` | The chat did not confirm an identity posted to it within 6 s: the hosted verifier refused it (claims, JWKS, clock skew) or the chat could not apply it. The limit starts when the identity is posted, not while it waits for the frame, and a later `ready` or `ack` still moves the status. The chat may answer a good refresh with nothing: when the posted token names the same `iss` and `sub` as the identity the chat verified, silence returns the status to `linked` instead. Another person, or a token whose claims cannot be read, is `not_verified`. The SDK reads these two claims only to compare them and never reports or stores them. The Console's linking timeline names the cause. |
 | failed | `origin_not_allowed` | `/api/embed-status` says this page may not frame the chat. |
 | failed | *code* | `source: frame`: the code after `rejected:` in `busymate.identity.v1.ack`, from the hosted verifier. The vocabulary is owned by the account-linking work (busymate-ai-src#2069). |
 
@@ -164,7 +189,14 @@ Shared with the hosted loader, so a site that moves to the SDK keeps its visitor
 On the first open (inline: at mount), unless `preflight: false`:
 `GET <origin>/api/embed-status?assistant=<assistant>&ancestors=<page origin, then ancestor origins>`
 with `credentials: "omit"` → `{ frameable: boolean }`. `false` reports
-`origin_not_allowed`. Any other answer or a network error changes nothing.
+`origin_not_allowed`. Any other answer changes nothing.
+
+An open chat that says nothing for 12 s is reported as `frame_silent`. When the
+preflight also got no answer at all (unknown host, refused connection, no
+network) and the frame's document has loaded, the SDK reports it 3 s after that
+load instead (since 0.5.0). A failed preflight alone is never an error, and one
+refused by your page's own `connect-src` policy is ignored. Where a browser
+fires no `load` for an unreachable frame, the 12 s stay.
 
 ## Compatibility promise
 

@@ -27,7 +27,7 @@ cspHeader({ origin: "https://acme.busymate.ai", mintOrigin: "https://api.acme.co
 // "frame-src https://acme.busymate.ai; connect-src https://acme.busymate.ai https://api.acme.com"
 ```
 
-If your page sends `Permissions-Policy`, do not block `microphone` (and `autoplay`) for the chat origin if your assistant offers voice: `Permissions-Policy: microphone=(self "https://acme.busymate.ai")`.
+If your page sends `Permissions-Policy`, do not block `microphone` (and `autoplay`) for the chat origin if your assistant offers voice: `Permissions-Policy: microphone=(self "https://acme.busymate.ai")`. The same goes for `clipboard-write`, or the chat's copy buttons stop working.
 
 ## The iframe
 
@@ -36,7 +36,7 @@ The SDK sets, and you should not change:
 | Attribute | Value | Why |
 |---|---|---|
 | `sandbox` | `allow-scripts allow-forms allow-same-origin` | The chat is an app on its own origin: it needs scripts, forms and its own storage. No `allow-top-navigation` and no `allow-popups`: links and sign-in go through the pinned bridge, which your page (the SDK) checks. |
-| `allow` | `tools; microphone; autoplay` | Voice (microphone, audio playback) and WebMCP page tools, delegated to the chat origin only. |
+| `allow` | `tools; microphone; autoplay; clipboard-write` | Voice (microphone, audio playback), WebMCP page tools and the chat's copy buttons, delegated to the chat origin only. No `clipboard-read`. |
 | `referrerpolicy` | `strict-origin-when-cross-origin` | The chat learns your origin, never your full URL. |
 
 The frame URL carries the visitor token and any launch assertion in the **fragment**, which browsers never send in a request, a `Referer` or an access log.

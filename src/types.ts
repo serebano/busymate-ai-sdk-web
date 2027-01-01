@@ -4,6 +4,22 @@ import type { IdentityAskReason, RevokeReason, Theme } from "./wire.js";
 export interface BusymateIdentity {
   readonly token: string;
   readonly nonce: string;
+  /**
+   * Only for your own operators (your staff, signed in to your site): their
+   * own short-lived first-party access token, at most 6000 characters. Never a
+   * customer's or a visitor's token, and never a key of your backend. Leave it
+   * out when unsure.
+   *
+   * It is posted only to the chat frame, at its exact origin, together with
+   * this identity, and never put on a URL, stored, logged or placed in an event
+   * or an error. A value that is not a string, is empty or is too long is
+   * dropped and the sign-in goes on without it.
+   *
+   * The chat takes it when it starts a session for this identity (first launch
+   * or a switch to another person). A later identity for the same person does
+   * not change or remove it; `signedOut()` does.
+   */
+  readonly fpToken?: string;
 }
 
 /** What the SDK passes to your identity provider. */

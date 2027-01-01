@@ -30,7 +30,7 @@ describe("options", () => {
   it("defaults the origin to https://<assistant>.busymate.ai and reports versions", () => {
     chat = createBusymateChat({ assistant: "acme" });
     expect(chat.origin).toBe(ORIGIN);
-    expect(chat.version).toBe("0.4.2");
+    expect(chat.version).toBe("0.5.0");
     expect(chat.contractVersion).toBe(1);
     expect(chat.mode).toBe("launcher");
   });
@@ -54,7 +54,8 @@ describe("mount", () => {
     expect(fragment.get("bmai_visitor")).toMatch(/^[A-Za-z0-9._-]{16,200}$/);
     expect(fragment.has("bmai_token")).toBe(false);
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-same-origin");
-    expect(iframe.allow).toBe("tools; microphone; autoplay");
+    expect(iframe.allow).toBe("tools; microphone; autoplay; clipboard-write");
+    expect(iframe.allow).not.toContain("clipboard-read");
     expect(iframe.referrerPolicy).toBe("strict-origin-when-cross-origin");
     // The fragment never leaves the page in the reported frame URL.
     expect(chat.frameUrl()).not.toContain("#");
@@ -247,5 +248,108 @@ describe("embed preflight", () => {
     expect(chat.linkStatus).toMatchObject({ state: "failed", reason: "origin_not_allowed" });
     const url = String((fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0]);
     expect(url).toBe(`${ORIGIN}/api/embed-status?assistant=acme&ancestors=${encodeURIComponent("https://shop.example.com")}`);
+  });
+});
+
+describe("embed preflight that cannot reach the chat origin", () => {
+  // happy-dom loads every iframe by itself; here only the test's own `load` reaches the chat.
+  const holdAutoLoad = (event: Event) => {
+    if (!event.bubbles) event.stopImmediatePropagation();
+  };
+  beforeEach(() => document.addEventListener("load", holdAutoLoad, true));
+  afterEach(() => document.removeEventListener("load", holdAutoLoad, true));
+
+  /** Mount and open with fake timers; `errors` collects `error` events. */
+  function opened(preflight: () => Promise<Response>) {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(preflight));
+    chat = createBusymateChat({ assistant: "acme" });
+    const errors: Array<{ code: string; message: string }> = [];
+    chat.on("error", (e) => errors.push(e));
+    chat.mount();
+    chat.open();
+    return { errors, frame: fakeFrame() };
+  }
+  const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+  const load = (frame: ReturnType<typeof fakeFrame>) => frame.iframe.dispatchEvent(new Event("load", { bubbles: true }));
+
+  function violate(blockedURI: string, effectiveDirective = "connect-src", disposition = "enforce"): void {
+    const event = new Event("securitypolicyviolation");
+    Object.defineProperties(event, { blockedURI: { value: blockedURI }, effectiveDirective: { value: effectiveDirective }, disposition: { value: disposition } });
+    document.dispatchEvent(event);
+  }
+
+  it("reports frame_silent 3 s after the frame load instead of 12 s", async () => {
+    const { errors, frame } = opened(unreachable);
+    await vi.advanceTimersByTimeAsync(100);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(errors).toEqual([{ code: "frame_silent", message: `The chat frame has not answered and ${ORIGIN} could not be reached.` }]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("is not an error on its own: a frame that speaks in time reports nothing", async () => {
+    const { errors, frame } = opened(unreachable);
+    await vi.advanceTimersByTimeAsync(100);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(1_000);
+    frame.say({ type: "busymate.ai.v1.ready", visitorKind: "anonymous" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(errors).toEqual([]);
+  });
+
+  it("waits the full 12 s without a frame load, or when the preflight was answered", async () => {
+    for (const [preflight, loads] of [
+      [unreachable, false],
+      [async () => new Response(JSON.stringify({ frameable: true }), { status: 200 }), true],
+      [async () => new Response("down", { status: 503 }), true],
+    ] as const) {
+      const { errors, frame } = opened(preflight);
+      await vi.advanceTimersByTimeAsync(100);
+      if (loads) load(frame);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(errors).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(errors.map((e) => e.message)).toEqual(["The chat frame has not answered for 12 s."]);
+      cleanup(chat);
+      chat = null;
+    }
+  });
+
+  it("the page's own connect-src blocking the preflight does not shorten the wait", async () => {
+    for (const blocked of [ORIGIN, `${ORIGIN}/api/embed-status`]) {
+      const { errors, frame } = opened(unreachable);
+      violate(blocked);
+      await vi.advanceTimersByTimeAsync(100);
+      load(frame);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(errors).toEqual([]);
+      cleanup(chat);
+      chat = null;
+    }
+  });
+
+  it("a violation after the short wait was armed restores the full one", async () => {
+    const { errors, frame } = opened(unreachable);
+    await vi.advanceTimersByTimeAsync(100);
+    load(frame);
+    violate(ORIGIN);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(errors).toEqual([]);
+  });
+
+  it("another origin's, directive's or a report-only violation changes nothing", async () => {
+    const { errors, frame } = opened(unreachable);
+    violate("https://other.example.com");
+    violate(`${ORIGIN}.evil.example.com`);
+    violate(ORIGIN, "img-src");
+    violate(ORIGIN, "connect-src", "report");
+    await vi.advanceTimersByTimeAsync(100);
+    load(frame);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(errors.map((e) => e.code)).toEqual(["frame_silent"]);
   });
 });

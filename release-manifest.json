@@ -1,7 +1,7 @@
 {
   "sdk": "Busymate AI web",
   "package": "@busymate/ai-web",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "wire": {
     "contract": 1,
     "bridge": "busymate-ai-v1",
@@ -18,8 +18,8 @@
   },
   "runtimeDependencies": 0,
   "files": {
-    "CONTRACT-v1.md": "597309f9001cd540930ad22be6fe8b518a42adbecac8e8d8b9845fb6e69a7133",
-    "contract.json": "9e7f9874fe9cb41462d54f380e14983eed1530d6be079bb15b6f3e19654afcfb",
-    "src/wire.ts": "42b6606d58237480328e9b3246b3a5b65a20a0067d6e1f6331641caa3de08bd8"
+    "CONTRACT-v1.md": "1d25d1958a65e8ce69148cc615880c2bfa2a43791e9e18475df42315cc02946f",
+    "contract.json": "4c764c5f10194fd15bd63cb600072bdb44c7c67f8e12adf945bd2488bc0aee57",
+    "src/wire.ts": "98c0b6aa9fe4cf75bf7edb9c3a8a204caeb1853ff3f14ef6a1531a4b80b3aaa7"
   }
 }

@@ -327,3 +327,178 @@ describe("a late provider result never outlives a logout or a switch (ECO-01)", 
     expect(frame.sent("busymate.ai.v1.identity").map((m) => m.token)).toEqual(["user-b-jwt"]);
   });
 });
+
+describe("the limit on an offered identity", () => {
+  const ready = { type: "busymate.ai.v1.ready", visitorKind: "anonymous" };
+  const ack = (outcome: string) => ({ type: "busymate.identity.v1.ack", v: 1, outcome });
+  const notVerified = { state: "failed", reason: "not_verified" };
+
+  /** A mounted chat whose provider mints `t1`, `t2`, ... and whose frame has asked once. */
+  async function offered() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let n = 0;
+    chat = createBusymateChat({ assistant: "acme", getIdentity: async ({ nonce }) => ({ token: `t${++n}`, nonce }) });
+    chat.mount();
+    const frame = fakeFrame();
+    frame.say(ask);
+    await flush(10);
+    return { chat, frame };
+  }
+
+  it("applies to a second bad offer the chat says nothing about", async () => {
+    const { chat, frame } = await offered();
+    frame.say(ready);
+    frame.say(ack("rejected:malformed_token"));
+    expect(chat.linkStatus).toMatchObject({ state: "failed", reason: "malformed_token" });
+    await chat.identityChanged();
+    expect(frame.sent("busymate.ai.v1.identity")).toHaveLength(2);
+    vi.advanceTimersByTime(VERIFY_GRACE_MS - 1);
+    expect(chat.linkStatus).toMatchObject({ state: "linking", reason: "identity_offered" });
+    vi.advanceTimersByTime(1);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it("is not final: a slow but good offer still reaches linked", async () => {
+    const { chat, frame } = await offered();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+    frame.say({ ...ready, visitorKind: "identified" });
+    expect(chat.linkStatus).toMatchObject({ state: "linked", reason: "identified" });
+  });
+
+  it("starts when a queued offer is posted, not while it waits for the frame", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    chat = createBusymateChat({ assistant: "acme" });
+    chat.mount();
+    const frame = fakeFrame();
+    chat.identify({ token: "queued", nonce: "n" });
+    vi.advanceTimersByTime(VERIFY_GRACE_MS * 10);
+    expect(frame.sent("busymate.ai.v1.identity")).toHaveLength(0);
+    expect(chat.linkStatus).toMatchObject({ state: "linking", reason: "identity_offered" });
+    frame.say({ type: "busymate.ai.v1.resizable_request" });
+    expect(frame.sent("busymate.ai.v1.identity")).toHaveLength(1);
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it("starts again with a newer offer", async () => {
+    const { chat, frame } = await offered();
+    frame.say(ready);
+    vi.advanceTimersByTime(VERIFY_GRACE_MS - 1);
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS - 1);
+    expect(chat.linkStatus.state).toBe("linking");
+    vi.advanceTimersByTime(1);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it.each<[string, (c: BusymateChat, say: (data: Record<string, unknown>) => void) => unknown]>([
+    ["ack", (_c, say) => say(ack("anonymous"))],
+    ["ready", (_c, say) => say({ ...ready, visitorKind: "identified" })],
+    ["sign-out", (c) => c.signedOut()],
+    ["unmount", (c) => c.unmount()],
+  ])("is cleared by %s", async (_name, clear) => {
+    const { chat, frame } = await offered();
+    const seen = statuses(chat);
+    clear(chat, frame.say);
+    vi.advanceTimersByTime(VERIFY_GRACE_MS * 2);
+    expect(seen.map((s) => s.reason)).not.toContain("not_verified");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  /** A token shaped like a JWT (base64url, no padding); `n` makes each mint new. */
+  const jwt = (sub: string, n = 0) =>
+    `h.${btoa(JSON.stringify({ iss: "https://acme.example", sub, n })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.s`;
+  const linked = { state: "linked", reason: "identified" };
+
+  /** A chat that verified `person-a`; `become` changes who the provider mints for (`null` = an opaque token). */
+  async function verified() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let who: string | null = "person-a?>";
+    let n = 0;
+    chat = createBusymateChat({
+      assistant: "acme",
+      getIdentity: async ({ nonce }) => ({ token: who === null ? `opaque-${++n}` : jwt(who, ++n), nonce }),
+    });
+    chat.mount();
+    const frame = fakeFrame();
+    frame.say(ask);
+    await flush(10);
+    frame.say({ ...ready, visitorKind: "identified" });
+    const become = (next: string | null) => {
+      who = next;
+    };
+    return { chat, frame, become };
+  }
+
+  it("the same person, unanswered refresh: stays linked and says only what is known", async () => {
+    const { chat } = await verified();
+    const seen = statuses(chat);
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject({ ...linked, source: "sdk", detail: "no answer to the refresh; last verified identity" });
+    expect(seen.map((s) => s.reason)).not.toContain("not_verified");
+  });
+
+  it.each(["identify", "identityChanged"])("another person through %s, chat silent: never linked, never named", async (how) => {
+    const { chat, become } = await verified();
+    const seen = statuses(chat);
+    become("person-b");
+    if (how === "identify") chat.identify({ token: jwt("person-b"), nonce: "n" });
+    else await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+    // The first entry is the current status, replayed on subscribe: person-a, linked.
+    expect(seen.slice(1).map((s) => s.state)).not.toContain("linked");
+    expect(JSON.stringify(seen)).not.toMatch(/person-|acme\.example/);
+  });
+
+  it("another person who is only slow is linked by the later ready", async () => {
+    const { chat, frame, become } = await verified();
+    become("person-b");
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    frame.say({ ...ready, visitorKind: "identified" });
+    expect(chat.linkStatus).toMatchObject(linked);
+    // ... and is now the person a silent refresh keeps.
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(linked);
+  });
+
+  it("an unreadable token is nobody: not_verified on silence", async () => {
+    const { chat, become } = await verified();
+    become(null);
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it("another person queued behind the launch is not covered by its ready", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    chat = createBusymateChat({ assistant: "acme", getIdentity: async ({ nonce }) => ({ token: jwt("person-a"), nonce }) });
+    chat.mount();
+    const frame = fakeFrame();
+    frame.say(ask);
+    await flush(10);
+    chat.identify({ token: jwt("person-b"), nonce: "n" });
+    frame.say({ ...ready, visitorKind: "identified" });
+    expect(frame.sent("busymate.ai.v1.identity")).toHaveLength(2);
+    expect(chat.linkStatus).toMatchObject({ state: "linking", reason: "identity_offered" });
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it.each<[string, (c: BusymateChat) => unknown]>([
+    ["sign-out", (c) => c.signedOut()],
+    ["switch", (c) => c.switchAccount(null)],
+    ["remount", (c) => (c.unmount(), c.mount())],
+  ])("who was verified is forgotten on %s", async (_name, forget) => {
+    const { chat } = await verified();
+    await forget(chat);
+    chat.identify({ token: jwt("person-a?>", 99), nonce: "n" });
+    fakeFrame().say({ type: "busymate.ai.v1.resizable_request" });
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+});

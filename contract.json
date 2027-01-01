@@ -23,7 +23,7 @@
     },
     "iframe": {
       "sandbox": "allow-scripts allow-forms allow-same-origin",
-      "allow": "tools; microphone; autoplay",
+      "allow": "tools; microphone; autoplay; clipboard-write",
       "referrerPolicy": "strict-origin-when-cross-origin"
     }
   },
@@ -43,7 +43,7 @@
     "bmai:pip:prepare": []
   },
   "hostToFrame": {
-    "busymate.ai.v1.identity": ["token", "nonce", "hc"],
+    "busymate.ai.v1.identity": ["token", "nonce", "hc", "fpToken"],
     "busymate.identity.v1.revoked": ["v", "reason"],
     "busymate.identity.v1.unavailable": ["v", "reason", "hc"],
     "busymate.ai.v1.ask": ["requestId", "prompt", "submit"],

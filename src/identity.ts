@@ -1,5 +1,5 @@
 import { randomId } from "./env.js";
-import { HOST_CLASS, HOST_MESSAGE, REVOKE_REASONS, type IdentityAskReason, type RevokeReason, type UnavailableReason } from "./wire.js";
+import { HOST_CLASS, HOST_MESSAGE, OPERATOR_TOKEN_MAX, REVOKE_REASONS, type IdentityAskReason, type RevokeReason, type UnavailableReason } from "./wire.js";
 import type { BusymateIdentity, IdentityProvider, IdentityRequest, LinkStatus } from "./types.js";
 
 /** How long a provider may take before the frame is told to continue (it still upgrades in place later). */
@@ -8,7 +8,7 @@ export const DEFAULT_IDENTITY_BUDGET_MS = 1_500;
 export const PROVIDER_HARD_TIMEOUT_MS = 15_000;
 /** With no provider, a parked ask is answered `not_signed_in` after this long (a provider set later still upgrades in place). */
 export const PARKED_ASK_MS = 250;
-/** After an offer, how long the chat may stay anonymous before the link is reported `not_verified`. */
+/** How long the chat may leave a posted offer unconfirmed before the link is reported `not_verified`. */
 export const VERIFY_GRACE_MS = 6_000;
 
 type Message = Record<string, unknown> & { type: string };
@@ -23,6 +23,8 @@ export interface IdentityLinkOptions {
   reply: (message: Message) => void;
   /** Post to the live frame, queued until its wires are up (an unprompted offer or control). */
   send: (message: Message) => void;
+  /** Replace (or, with `undefined`, remove) the `fpToken` of an identity still queued for the frame. */
+  updateOperatorToken?: (fpToken: string | undefined) => void;
   onStatus: (status: LinkStatus) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -33,6 +35,24 @@ export interface IdentityLinkOptions {
 export function isIdentity(value: unknown): value is BusymateIdentity {
   const v = value as BusymateIdentity | null;
   return !!v && typeof v.token === "string" && v.token.length > 0 && typeof v.nonce === "string" && v.nonce.length > 0;
+}
+
+/**
+ * The only fields of an identity that are ever kept or posted: token, nonce and
+ * a usable `fpToken`. An unusable `fpToken` is dropped, not an error.
+ */
+export function cleanIdentity({ token, nonce, fpToken }: { token: string; nonce: string; fpToken?: unknown }): BusymateIdentity {
+  return typeof fpToken === "string" && fpToken && fpToken.length <= OPERATOR_TOKEN_MAX ? { token, nonce, fpToken } : { token, nonce };
+}
+
+/** Who a token is about (`iss` + `sub`), unverified and only to tell one person from another; `null` if unreadable. */
+function personOf(token: string): string | null {
+  try {
+    const { iss, sub } = JSON.parse(atob((token.split(".")[1] ?? "").replace(/-/g, "+").replace(/_/g, "/"))) as { iss?: unknown; sub?: unknown };
+    return typeof iss === "string" && iss && typeof sub === "string" && sub ? JSON.stringify([iss, sub]) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** An error your provider may throw to name the failure (`err.code`). */
@@ -64,6 +84,9 @@ export class IdentityLink {
   private currentToken: string | null = null;
   private parkedAsk: { reason: IdentityAskReason; deadlineAt?: number } | null = null;
   private verifyTimer: unknown = null;
+  /** Who the identity last sent to the frame is, and who the chat last verified. Compared, never reported. */
+  private offeredPerson: string | null = null;
+  private verifiedPerson: string | null = null;
   private statusValue: LinkStatus;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -96,24 +119,39 @@ export class IdentityLink {
       this.setStatus("failed", "invalid_identity", "sdk", "identify() needs a { token, nonce } pair");
       return false;
     }
-    this.launchIdentity = { token: identity.token, nonce: identity.nonce };
+    this.launchIdentity = cleanIdentity(identity);
     return true;
   }
 
-  /** The identity to put on the frame URL's fragment at mount (consumed once). */
+  /**
+   * The identity to put on the frame URL's fragment at mount (consumed once).
+   * An `fpToken` never goes on a URL, so an identity that has one stays held
+   * and answers the frame's ask by message instead.
+   */
   takeLaunchIdentity(): BusymateIdentity | null {
     const identity = this.launchIdentity;
+    if (!identity || identity.fpToken) return null;
     this.launchIdentity = null;
-    if (identity) {
-      this.currentToken = identity.token;
-      this.setStatus("linking", "identity_offered", "sdk", "carried on the frame URL fragment");
-    }
+    this.currentToken = identity.token;
+    this.sent(identity.token);
+    this.setStatus("linking", "identity_offered", "sdk", "carried on the frame URL fragment");
     return identity;
   }
 
   /** The frame document was replaced: it holds no identity until it asks or is offered one. */
   frameReplaced(): void {
     this.currentToken = null;
+    this.forgetPersons();
+    this.cancelVerify();
+  }
+
+  /** An offered identity reached the frame (not merely queued): the chat now has `VERIFY_GRACE_MS` to answer. */
+  offerPosted(token: string): void {
+    if (this.disposed) return;
+    this.sent(token);
+    this.startVerify();
+    // A queued offer can leave after the chat's `ready` already moved the status.
+    this.setStatus("linking", "identity_offered", "sdk");
   }
 
   setProvider(provider: IdentityProvider | null, account?: (() => string | null | undefined) | null): void {
@@ -195,9 +233,13 @@ export class IdentityLink {
       this.setStatus("failed", "invalid_identity", "sdk", "identify() needs a { token, nonce } pair");
       return false;
     }
-    if (identity.token === this.currentToken) return true;
-    this.nextGeneration();
-    this.offer(identity, false);
+    // The frame has not asked yet: this one replaces the held one and waits in its place.
+    if (this.launchIdentity) {
+      this.launchIdentity = cleanIdentity(identity);
+      return true;
+    }
+    if (identity.token !== this.currentToken) this.nextGeneration();
+    this.offerLate(identity);
     return true;
   }
 
@@ -212,6 +254,7 @@ export class IdentityLink {
       if (this.lastAccount && account !== this.lastAccount) this.revoke(account ? "switched" : "signed_out");
       this.lastAccount = account;
     }
+    this.launchIdentity = null;
     this.setStatus("linking", "account_changed", "sdk");
     const generation = this.nextGeneration();
     const outcome = await this.mint("changed");
@@ -244,6 +287,14 @@ export class IdentityLink {
 
   /** The chat posted `ready` with the session's visitor kind. */
   ready(visitorKind: string): void {
+    this.verifiedPerson = visitorKind === "identified" ? this.offeredPerson : null;
+    // A held identity the frame never asked for is offered now.
+    const held = this.launchIdentity;
+    if (held) {
+      this.launchIdentity = null;
+      this.offerLate(held);
+      return;
+    }
     if (visitorKind === "identified") {
       this.cancelVerify();
       this.setStatus("linked", "identified", "frame");
@@ -266,10 +317,13 @@ export class IdentityLink {
     if (typeof outcome !== "string") return;
     if (outcome === "identified") return this.ready("identified");
     if (outcome === "anonymous") {
+      this.verifiedPerson = null;
+      this.cancelVerify();
       if (this.statusValue.state !== "failed") this.setStatus("unlinked", "anonymous", "frame");
       return;
     }
     if (outcome.startsWith("rejected:")) {
+      this.verifiedPerson = null;
       this.cancelVerify();
       const code = outcome.slice("rejected:".length) || "rejected";
       this.setStatus("failed", code, "frame", outcome);
@@ -314,7 +368,7 @@ export class IdentityLink {
       .then<Outcome>((value) => {
         if (value === null || value === undefined) return { kind: "none" };
         if (!isIdentity(value)) return { kind: "failed", reason: "invalid_identity", detail: "the provider returned something other than { token, nonce } or null" };
-        return { kind: "identity", identity: { token: value.token, nonce: value.nonce } };
+        return { kind: "identity", identity: cleanIdentity(value) };
       })
       .catch<Outcome>((error: unknown) => {
         const code = (error as { code?: unknown } | null)?.code;
@@ -331,11 +385,8 @@ export class IdentityLink {
   /** Deliver an outcome: as the direct reply to an ask, or (late) as an in-place offer/control. */
   private answer(late: boolean, outcome: Outcome): void {
     if (outcome.kind === "identity") {
-      if (late) {
-        if (outcome.identity.token !== this.currentToken) this.offer(outcome.identity, false);
-        return;
-      }
-      this.offer(outcome.identity, true);
+      if (late) this.offerLate(outcome.identity);
+      else this.offer(outcome.identity, true);
       return;
     }
     if (outcome.kind === "none") {
@@ -351,10 +402,16 @@ export class IdentityLink {
     this.setStatus("failed", outcome.reason, "sdk", outcome.detail);
   }
 
+  /** An unprompted identity. One already offered is not offered twice; only its queued `fpToken` changes. */
+  private offerLate(identity: BusymateIdentity): void {
+    if (identity.token !== this.currentToken) this.offer(identity, false);
+    else this.options.updateOperatorToken?.(cleanIdentity(identity).fpToken);
+  }
+
   private offer(identity: BusymateIdentity, asReply: boolean): void {
     this.currentToken = identity.token;
     this.cancelVerify();
-    const message = { type: HOST_MESSAGE.identity, token: identity.token, nonce: identity.nonce, hc: HOST_CLASS };
+    const message = { type: HOST_MESSAGE.identity, ...cleanIdentity(identity), hc: HOST_CLASS };
     if (asReply) this.options.reply(message);
     else this.options.send(message);
     this.setStatus("linking", "identity_offered", "sdk");
@@ -367,8 +424,10 @@ export class IdentityLink {
   }
 
   private revoke(reason: RevokeReason): void {
+    this.launchIdentity = null;
     this.nextGeneration();
     this.cancelVerify();
+    this.forgetPersons();
     this.options.send({ type: HOST_MESSAGE.identityRevoked, v: 1, reason });
     this.currentToken = null;
     this.setStatus("unlinked", reason, "sdk");
@@ -382,14 +441,27 @@ export class IdentityLink {
     this.cancelVerify();
     this.verifyTimer = this.setTimer(() => {
       this.verifyTimer = null;
-      if (this.statusValue.state !== "linking") return;
+      const { state, reason } = this.statusValue;
+      if (state !== "linking" || reason !== "identity_offered") return;
+      // The chat answers a good refresh of the person it verified with nothing.
+      if (this.verifiedPerson) return this.setStatus("linked", "identified", "sdk", "no answer to the refresh; last verified identity");
       this.setStatus(
         "failed",
         "not_verified",
         "sdk",
-        "an identity was offered but the chat stayed anonymous: check the token claims, your JWKS and clock skew (Console linking timeline)",
+        "an identity was offered and the chat did not confirm it: check the token claims, your JWKS and clock skew (Console linking timeline)",
       );
     }, VERIFY_GRACE_MS);
+  }
+
+  /** An identity left for the frame: the verdict on anyone else no longer stands. */
+  private sent(token: string): void {
+    this.offeredPerson = personOf(token);
+    if (this.offeredPerson !== this.verifiedPerson) this.verifiedPerson = null;
+  }
+
+  private forgetPersons(): void {
+    this.offeredPerson = this.verifiedPerson = null;
   }
 
   private cancelVerify(): void {

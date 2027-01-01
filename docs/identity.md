@@ -33,6 +33,21 @@ chat.mount();
 
 A custom provider is any function `({ nonce, reason }) => { token, nonce } | null | Promise<…>`. Use the given nonce, return `null` when signed out, throw on failure. Never return a cached pair.
 
+### Operator token (`fpToken`)
+
+Only for **your own operators** (your staff, signed in to your site), an identity may also carry `fpToken`: that operator's own first-party access token.
+
+- Short-lived, at most 6000 characters.
+- **Never a customer's or a visitor's token**, and never a key of your backend. Leave it out when unsure; your backend decides who is an operator, not the page.
+
+```ts
+const identity = { token, nonce, ...(isOperator && { fpToken }) };
+```
+
+`mintFromEndpoint` passes it through when your endpoint answers `{ token, nonce, fpToken }`. The SDK posts it only to the chat frame at its exact origin, never on a URL (an identity that has one is not carried on the frame URL: the chat asks for it), and never stores, logs or reports it. An unusable value is dropped and the sign-in goes on without it.
+
+The chat takes it when it starts a session for the identity: the first launch or a switch to another person. A later identity for the same person does not change or remove it; `chat.signedOut()` does.
+
 ## 3. Your auth events
 
 The names are the identity contract's: `getIdentity`, `identityChanged`, `signedOut`, `account`. `logout()`, `setUser(null)`, `switchAccount()` and `refreshIdentity()` are accepted aliases and are not documented further. The full flow, including the actor token your MCP verifies, is on [Sign-in and identity](https://busymate.ai/docs/identity).
@@ -67,7 +82,7 @@ Every step is reported as a [link status](events.md#link-status) with a stable `
 | `failed · nonce_mismatch` | Your endpoint did not echo the nonce it was given. |
 | `failed · invalid_identity` | Your provider returned something other than `{ token, nonce }`. |
 | `failed · mint_timeout` | Your provider never settled (15 s). |
-| `failed · not_verified` | The token reached the chat but the hosted verifier refused it: wrong `iss`/`aud`/workspace claim, unknown `kid`, an expired token or clock skew. Open the conversation in the Console: its account-linking timeline names the reason. |
+| `failed · not_verified` | The chat received the token and did not confirm it within 6 s, usually because the hosted verifier refused it: wrong `iss`/`aud`/workspace claim, unknown `kid`, an expired token or clock skew. A refresh for the same person (same `iss` and `sub`) never reports this: if the chat does not answer it, the status stays `linked`. Open the conversation in the Console: its account-linking timeline names the reason. |
 | `failed · origin_not_allowed` | Add this page's origin to Console › Integration › allowed origins. |
 | `failed · <code>` (`source: "frame"`) | A reason reported by the hosted verifier itself: see [Frame reason codes](#frame-reason-codes). |
 

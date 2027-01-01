@@ -47,6 +47,8 @@ type Message = Record<string, unknown> & { type: string };
 const QUEUE_MAX = 8;
 /** An open frame that has said nothing for this long is checked again. */
 const FRAME_SILENT_MS = 12_000;
+/** The shorter wait after a frame load, when the preflight could not reach the chat origin at all. */
+const FRAME_UNREACHABLE_MS = 3_000;
 /** Panels are resizable above this width; at or below 520 px the panel is full-screen. */
 const RESIZE_MOBILE_MAX = 640;
 const FULLSCREEN_MAX = 520;
@@ -108,6 +110,8 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   let frameSpoke = false;
   let frameChecked: boolean | null = null;
   let silentTimer: ReturnType<typeof setTimeout> | null = null;
+  let preflightFailed = false;
+  let preflightBlocked = false; // by the host page's own CSP
   let queue: Message[] = [];
   let lastThemePin: Message | null = options.theme ? { type: HOST_MESSAGE.theme, theme: options.theme } : null;
   let lastLocalePin: Message | null = null;
@@ -119,23 +123,38 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     account: options.account ?? null,
     budgetMs: options.identityBudgetMs ?? DEFAULT_IDENTITY_BUDGET_MS,
     launchIdentity: null,
-    reply: (message) => postNow(message),
+    reply: (message) => {
+      supersede(message);
+      postNow(message);
+    },
     send: (message) => postToFrame(message),
+    updateOperatorToken: (fpToken) => {
+      for (const message of queue) {
+        if (message.type !== HOST_MESSAGE.identity) continue;
+        if (fpToken) message.fpToken = fpToken;
+        else delete message.fpToken;
+      }
+    },
     onStatus: (status) => emitter.emit("linkStatus", status),
   });
 
   // ── wire ─────────────────────────────────────────────────────────────────
+  /** A newer identity, or its withdrawal, replaces an identity still waiting for the frame. */
+  function supersede({ type }: Message): void {
+    if (type === HOST_MESSAGE.identity || type === HOST_MESSAGE.identityRevoked) queue = queue.filter((m) => m.type !== HOST_MESSAGE.identity);
+  }
+
   function postNow(message: Message): void {
     const target = iframe?.contentWindow;
-    if (target) target.postMessage(message, origin!);
+    if (!target) return;
+    target.postMessage(message, origin!);
+    if (message.type === HOST_MESSAGE.identity) link.offerPosted(message.token as string);
   }
 
   /** Every host → frame command takes this one seam: now when the frame listens, else queued. */
   function postToFrame(message: Message): void {
-    if (wiresReady && iframe?.contentWindow) {
-      iframe.contentWindow.postMessage(message, origin!);
-      return;
-    }
+    supersede(message);
+    if (wiresReady && iframe?.contentWindow) return postNow(message);
     queue.push(message);
     if (queue.length > QUEUE_MAX) queue.shift();
   }
@@ -300,7 +319,8 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
   }
 
   // ── embed preflight and the silent-frame watchdog ────────────────────────
-  function checkFrameable(done: (ok: boolean | null) => void): void {
+  /** `failed`: the request got no answer at all. */
+  function checkFrameable(done: (ok: boolean | null, failed?: boolean) => void): void {
     if (typeof fetch !== "function") return done(null);
     const chain = [location.origin];
     try {
@@ -311,10 +331,13 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     }
     const url = `${origin}/api/embed-status?assistant=${encodeURIComponent(assistant)}&ancestors=${encodeURIComponent(chain.join(","))}`;
     fetch(url, { cache: "no-store", credentials: "omit" })
-      .then((r) => (r.ok ? (r.json() as Promise<{ frameable?: unknown }>) : null))
       .then(
-        (body) => done(body && typeof body.frameable === "boolean" ? body.frameable : null),
-        () => done(null),
+        (r) =>
+          (r.ok ? (r.json() as Promise<{ frameable?: unknown }>) : Promise.resolve(null)).then(
+            (body) => done(body && typeof body.frameable === "boolean" ? body.frameable : null),
+            () => done(null),
+          ),
+        () => done(null, true),
       );
   }
 
@@ -330,17 +353,42 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (!preflight) return;
     if (frameChecked === null) {
       frameChecked = false;
-      checkFrameable((ok) => {
+      checkFrameable((ok, failed) => {
         frameChecked = ok !== false;
         if (ok === false) reportRefused();
+        preflightFailed = !!failed;
+        hastenSilence();
       });
     }
+    armSilence();
+    hastenSilence();
+  }
+
+  function armSilence(unreachable = false): void {
     if (silentTimer) clearTimeout(silentTimer);
-    silentTimer = setTimeout(() => {
-      silentTimer = null;
-      if (frameSpoke || !mounted || (floating && !open)) return;
-      emitter.emit("error", { code: "frame_silent", message: `The chat frame has not answered for ${FRAME_SILENT_MS / 1000} s.` });
-    }, FRAME_SILENT_MS);
+    silentTimer = setTimeout(
+      () => {
+        silentTimer = null;
+        if (frameSpoke || !mounted || (floating && !open)) return;
+        const why = unreachable ? `and ${origin} could not be reached` : `for ${FRAME_SILENT_MS / 1000} s`;
+        emitter.emit("error", { code: "frame_silent", message: `The chat frame has not answered ${why}.` });
+      },
+      unreachable ? FRAME_UNREACHABLE_MS : FRAME_SILENT_MS,
+    );
+  }
+
+  /** A failed preflight only shortens the wait for a loaded frame; alone it is never an error. */
+  function hastenSilence(): void {
+    if (silentTimer && preflightFailed && !preflightBlocked && iframeLoaded) armSilence(true);
+  }
+
+  /** The page's own `connect-src` can block the preflight while the frame works: that says nothing about the frame. */
+  function onPolicyViolation(event: SecurityPolicyViolationEvent): void {
+    const directive = event.effectiveDirective || event.violatedDirective || "";
+    const blocked = event.blockedURI;
+    if (event.disposition === "report" || !directive.startsWith("connect-src") || (blocked !== origin && !blocked.startsWith(origin + "/"))) return;
+    preflightBlocked = true;
+    if (silentTimer) armSilence();
   }
 
   // ── frame → host ─────────────────────────────────────────────────────────
@@ -410,10 +458,11 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (type.startsWith("busymate.") || isFrameMessageType(type)) emitter.emit("message", { type, data });
     switch (type) {
       case FRAME_MESSAGE.ready: {
-        flushQueue();
         const visitorKind = typeof data.visitorKind === "string" ? data.visitorKind : "anonymous";
         const displayClaims = data.displayClaims && typeof data.displayClaims === "object" ? (data.displayClaims as Record<string, unknown>) : undefined;
+        // The verdict first: an identity still queued is not part of it.
         link.ready(visitorKind);
+        flushQueue();
         emitter.emit("ready", displayClaims ? { visitorKind, displayClaims } : { visitorKind });
         return;
       }
@@ -507,6 +556,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     iframe.addEventListener("load", () => {
       iframeLoaded = true;
       publishResizable();
+      hastenSilence();
       if (postedKeyboardInset > 0) postNow({ type: HOST_MESSAGE.keyboard, inset: postedKeyboardInset });
     });
 
@@ -550,6 +600,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
       host!.appendChild(iframe);
     }
     listen(window, "message", onMessage);
+    if (preflight) listen(document, "securitypolicyviolation", onPolicyViolation);
 
     if (returned) link.setLaunchIdentity(returned);
     link.frameReplaced();
@@ -569,6 +620,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     for (const cleanup of cleanups.splice(0)) cleanup();
     if (silentTimer) clearTimeout(silentTimer);
     silentTimer = null;
+    preflightFailed = preflightBlocked = false;
     layer?.remove();
     if (!floating) iframe?.remove();
     style?.remove();
