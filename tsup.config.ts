@@ -1,4 +1,5 @@
 import { defineConfig } from "tsup";
+import { keepImportMarks } from "./scripts/import-marks.mjs";
 
 // The base package (index) is exactly what it was: nothing of Openers or unread is in it.
 // The optional features entry (`@busymate/ai-web/features`) is built on its own, so the base
@@ -22,6 +23,7 @@ export default defineConfig([
     platform: "browser",
     target: "es2020",
     minify: true,
+    plugins: [keepImportMarks],
     outDir: "dist",
     outExtension: () => ({ js: ".iife.js" }),
   },
@@ -44,6 +46,7 @@ export default defineConfig([
     platform: "browser",
     target: "es2020",
     minify: true,
+    plugins: [keepImportMarks],
     outDir: "dist",
     outExtension: () => ({ js: ".iife.js" }),
   },
