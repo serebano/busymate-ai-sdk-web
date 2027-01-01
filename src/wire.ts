@@ -80,7 +80,9 @@ export const FRAME_PATH_PREFIX = "/chat/w/" as const;
 
 /** The frame's iframe attributes. Leave them as they are: the hosted chat expects exactly these. */
 export const IFRAME_SANDBOX = "allow-scripts allow-forms allow-same-origin" as const;
-export const IFRAME_ALLOW = "tools; microphone; autoplay" as const;
+export const IFRAME_ALLOW = "tools; microphone; autoplay; clipboard-write" as const;
+/** The longest `fpToken` the identity message carries; a longer one is dropped. */
+export const OPERATOR_TOKEN_MAX = 6_000;
 export const IFRAME_REFERRER_POLICY = "strict-origin-when-cross-origin" as const;
 
 /** The fragment keys. A fragment is never sent in a request, a Referer or an access log. */

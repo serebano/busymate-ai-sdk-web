@@ -1,5 +1,5 @@
 import { randomId } from "./env.js";
-import { HOST_CLASS, HOST_MESSAGE, REVOKE_REASONS, type IdentityAskReason, type RevokeReason, type UnavailableReason } from "./wire.js";
+import { HOST_CLASS, HOST_MESSAGE, OPERATOR_TOKEN_MAX, REVOKE_REASONS, type IdentityAskReason, type RevokeReason, type UnavailableReason } from "./wire.js";
 import type { BusymateIdentity, IdentityProvider, IdentityRequest, LinkStatus } from "./types.js";
 
 /** How long a provider may take before the frame is told to continue (it still upgrades in place later). */
@@ -23,6 +23,8 @@ export interface IdentityLinkOptions {
   reply: (message: Message) => void;
   /** Post to the live frame, queued until its wires are up (an unprompted offer or control). */
   send: (message: Message) => void;
+  /** Replace (or, with `undefined`, remove) the `fpToken` of an identity still queued for the frame. */
+  updateOperatorToken?: (fpToken: string | undefined) => void;
   onStatus: (status: LinkStatus) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -33,6 +35,14 @@ export interface IdentityLinkOptions {
 export function isIdentity(value: unknown): value is BusymateIdentity {
   const v = value as BusymateIdentity | null;
   return !!v && typeof v.token === "string" && v.token.length > 0 && typeof v.nonce === "string" && v.nonce.length > 0;
+}
+
+/**
+ * The only fields of an identity that are ever kept or posted: token, nonce and
+ * a usable `fpToken`. An unusable `fpToken` is dropped, not an error.
+ */
+export function cleanIdentity({ token, nonce, fpToken }: { token: string; nonce: string; fpToken?: unknown }): BusymateIdentity {
+  return typeof fpToken === "string" && fpToken && fpToken.length <= OPERATOR_TOKEN_MAX ? { token, nonce, fpToken } : { token, nonce };
 }
 
 /** An error your provider may throw to name the failure (`err.code`). */
@@ -96,18 +106,21 @@ export class IdentityLink {
       this.setStatus("failed", "invalid_identity", "sdk", "identify() needs a { token, nonce } pair");
       return false;
     }
-    this.launchIdentity = { token: identity.token, nonce: identity.nonce };
+    this.launchIdentity = cleanIdentity(identity);
     return true;
   }
 
-  /** The identity to put on the frame URL's fragment at mount (consumed once). */
+  /**
+   * The identity to put on the frame URL's fragment at mount (consumed once).
+   * An `fpToken` never goes on a URL, so an identity that has one stays held
+   * and answers the frame's ask by message instead.
+   */
   takeLaunchIdentity(): BusymateIdentity | null {
     const identity = this.launchIdentity;
+    if (!identity || identity.fpToken) return null;
     this.launchIdentity = null;
-    if (identity) {
-      this.currentToken = identity.token;
-      this.setStatus("linking", "identity_offered", "sdk", "carried on the frame URL fragment");
-    }
+    this.currentToken = identity.token;
+    this.setStatus("linking", "identity_offered", "sdk", "carried on the frame URL fragment");
     return identity;
   }
 
@@ -195,9 +208,13 @@ export class IdentityLink {
       this.setStatus("failed", "invalid_identity", "sdk", "identify() needs a { token, nonce } pair");
       return false;
     }
-    if (identity.token === this.currentToken) return true;
-    this.nextGeneration();
-    this.offer(identity, false);
+    // The frame has not asked yet: this one replaces the held one and waits in its place.
+    if (this.launchIdentity) {
+      this.launchIdentity = cleanIdentity(identity);
+      return true;
+    }
+    if (identity.token !== this.currentToken) this.nextGeneration();
+    this.offerLate(identity);
     return true;
   }
 
@@ -212,6 +229,7 @@ export class IdentityLink {
       if (this.lastAccount && account !== this.lastAccount) this.revoke(account ? "switched" : "signed_out");
       this.lastAccount = account;
     }
+    this.launchIdentity = null;
     this.setStatus("linking", "account_changed", "sdk");
     const generation = this.nextGeneration();
     const outcome = await this.mint("changed");
@@ -244,6 +262,13 @@ export class IdentityLink {
 
   /** The chat posted `ready` with the session's visitor kind. */
   ready(visitorKind: string): void {
+    // A held identity the frame never asked for is offered now.
+    const held = this.launchIdentity;
+    if (held) {
+      this.launchIdentity = null;
+      this.offerLate(held);
+      return;
+    }
     if (visitorKind === "identified") {
       this.cancelVerify();
       this.setStatus("linked", "identified", "frame");
@@ -314,7 +339,7 @@ export class IdentityLink {
       .then<Outcome>((value) => {
         if (value === null || value === undefined) return { kind: "none" };
         if (!isIdentity(value)) return { kind: "failed", reason: "invalid_identity", detail: "the provider returned something other than { token, nonce } or null" };
-        return { kind: "identity", identity: { token: value.token, nonce: value.nonce } };
+        return { kind: "identity", identity: cleanIdentity(value) };
       })
       .catch<Outcome>((error: unknown) => {
         const code = (error as { code?: unknown } | null)?.code;
@@ -331,11 +356,8 @@ export class IdentityLink {
   /** Deliver an outcome: as the direct reply to an ask, or (late) as an in-place offer/control. */
   private answer(late: boolean, outcome: Outcome): void {
     if (outcome.kind === "identity") {
-      if (late) {
-        if (outcome.identity.token !== this.currentToken) this.offer(outcome.identity, false);
-        return;
-      }
-      this.offer(outcome.identity, true);
+      if (late) this.offerLate(outcome.identity);
+      else this.offer(outcome.identity, true);
       return;
     }
     if (outcome.kind === "none") {
@@ -351,10 +373,16 @@ export class IdentityLink {
     this.setStatus("failed", outcome.reason, "sdk", outcome.detail);
   }
 
+  /** An unprompted identity. One already offered is not offered twice; only its queued `fpToken` changes. */
+  private offerLate(identity: BusymateIdentity): void {
+    if (identity.token !== this.currentToken) this.offer(identity, false);
+    else this.options.updateOperatorToken?.(cleanIdentity(identity).fpToken);
+  }
+
   private offer(identity: BusymateIdentity, asReply: boolean): void {
     this.currentToken = identity.token;
     this.cancelVerify();
-    const message = { type: HOST_MESSAGE.identity, token: identity.token, nonce: identity.nonce, hc: HOST_CLASS };
+    const message = { type: HOST_MESSAGE.identity, ...cleanIdentity(identity), hc: HOST_CLASS };
     if (asReply) this.options.reply(message);
     else this.options.send(message);
     this.setStatus("linking", "identity_offered", "sdk");
@@ -367,6 +395,7 @@ export class IdentityLink {
   }
 
   private revoke(reason: RevokeReason): void {
+    this.launchIdentity = null;
     this.nextGeneration();
     this.cancelVerify();
     this.options.send({ type: HOST_MESSAGE.identityRevoked, v: 1, reason });

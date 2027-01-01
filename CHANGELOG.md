@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- **The chat's copy buttons work** (#39): the frame's `allow` now includes `clipboard-write`, for the chat origin only. No `clipboard-read`.
+- **Optional `fpToken` on an identity** (#39), only for the host's own operators: their own short-lived first-party access token, at most 6000 characters, never a customer's or a visitor's. `identify()`, `getIdentity` and `mintFromEndpoint` accept it. It is posted only to the chat frame at its exact origin, and is never put on a URL, stored, logged or reported; an identity that has one is not carried on the frame URL fragment at mount but answers the chat's ask. An unusable value is dropped and the sign-in goes on without it. Leave it out when unsure. See `docs/identity.md`.
+- `identify()`, `signedOut()` and `switchAccount()` now replace or drop an identity still waiting to be sent to the frame.
+- **An unreachable chat is reported sooner** (#38): when the embed preflight got no answer at all and the frame's document has loaded, `error` with `frame_silent` comes 3 s after that load instead of 12 s after opening. A failed preflight alone is never an error.
+- Contract v1, additive: `fpToken` in `busymate.ai.v1.identity` and `clipboard-write` in `allow` (`CONTRACT-v1.md`, `contract.json`, `src/wire.ts`).
+
 ## 0.4.2
 
 - **Next.js builds again, with Turbopack and with webpack** (#36): the `import()` that loads the page-tools runtime from the chat origin now carries `webpackIgnore`, `turbopackIgnore` and `@vite-ignore` in the ESM, CommonJS and script-tag builds. Before, `next build --turbopack` failed with `Module not found: Can't resolve <dynamic>` on any page that imported the package, and `registerPageTools()` could not load the runtime in a webpack build. `npm run check:dist` fails when a mark is lost.

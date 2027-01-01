@@ -13,7 +13,7 @@ describe("CSP and iframe guidance", () => {
   });
 
   it("pins the iframe sandbox and permissions", () => {
-    expect(IFRAME_POLICY).toEqual({ sandbox: "allow-scripts allow-forms allow-same-origin", allow: "tools; microphone; autoplay" });
+    expect(IFRAME_POLICY).toEqual({ sandbox: "allow-scripts allow-forms allow-same-origin", allow: "tools; microphone; autoplay; clipboard-write" });
   });
 
   it("accepts only exact origins", () => {

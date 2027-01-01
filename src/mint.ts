@@ -1,4 +1,4 @@
-import { IdentityError } from "./identity.js";
+import { cleanIdentity, IdentityError } from "./identity.js";
 import type { BusymateIdentity, IdentityProvider } from "./types.js";
 
 export interface MintEndpointOptions {
@@ -19,7 +19,8 @@ export interface MintEndpointOptions {
 
 /**
  * The standard identity provider: POST `{ nonce, returnTo }` to YOUR
- * authenticated mint endpoint and return its `{ token, nonce }`.
+ * authenticated mint endpoint and return its `{ token, nonce }`, plus the
+ * optional `fpToken` of an operator session (see `BusymateIdentity`).
  *
  * - 401 or 403 means signed out: the chat stays anonymous (no error).
  * - Any other non-2xx throws `mint_failed`; a missing token throws
@@ -68,14 +69,14 @@ export function mintFromEndpoint(url: string, options: MintEndpointOptions = {})
     }
     if (response.status === 401 || response.status === 403) return null;
     if (!response.ok) throw new IdentityError("mint_failed", `mint endpoint answered HTTP ${response.status}`);
-    let json: { token?: unknown; nonce?: unknown };
+    let json: { token?: unknown; nonce?: unknown; fpToken?: unknown };
     try {
-      json = (await response.json()) as { token?: unknown; nonce?: unknown };
+      json = (await response.json()) as typeof json;
     } catch {
       throw new IdentityError("invalid_identity", "mint endpoint did not return JSON");
     }
     if (typeof json.token !== "string" || !json.token) throw new IdentityError("invalid_identity", "mint response has no token");
     if (json.nonce !== nonce) throw new IdentityError("nonce_mismatch", "mint response did not echo the nonce");
-    return { token: json.token, nonce };
+    return cleanIdentity({ token: json.token, nonce, fpToken: json.fpToken });
   };
 }

@@ -33,6 +33,21 @@ chat.mount();
 
 A custom provider is any function `({ nonce, reason }) => { token, nonce } | null | Promise<…>`. Use the given nonce, return `null` when signed out, throw on failure. Never return a cached pair.
 
+### Operator token (`fpToken`)
+
+Only for **your own operators** (your staff, signed in to your site), an identity may also carry `fpToken`: that operator's own first-party access token.
+
+- Short-lived, at most 6000 characters.
+- **Never a customer's or a visitor's token**, and never a key of your backend. Leave it out when unsure; your backend decides who is an operator, not the page.
+
+```ts
+const identity = { token, nonce, ...(isOperator && { fpToken }) };
+```
+
+`mintFromEndpoint` passes it through when your endpoint answers `{ token, nonce, fpToken }`. The SDK posts it only to the chat frame at its exact origin, never on a URL (an identity that has one is not carried on the frame URL: the chat asks for it), and never stores, logs or reports it. An unusable value is dropped and the sign-in goes on without it.
+
+The chat takes it when it starts a session for the identity: the first launch or a switch to another person. A later identity for the same person does not change or remove it; `chat.signedOut()` does.
+
 ## 3. Your auth events
 
 The names are the identity contract's: `getIdentity`, `identityChanged`, `signedOut`, `account`. `logout()`, `setUser(null)`, `switchAccount()` and `refreshIdentity()` are accepted aliases and are not documented further. The full flow, including the actor token your MCP verifies, is on [Sign-in and identity](https://busymate.ai/docs/identity).

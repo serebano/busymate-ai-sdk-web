@@ -18,6 +18,13 @@ describe("mintFromEndpoint", () => {
     expect((init.headers as Record<string, string>)["x-csrf"]).toBe("1");
   });
 
+  it("passes an fpToken through, and drops an unusable one without failing", async () => {
+    const provide = (fpToken: unknown) =>
+      mintFromEndpoint("/api/bmai/identity", { fetch: fakeFetch(201, { token: "jwt", nonce: "n", fpToken }) })({ nonce: "n", reason: "launch" });
+    await expect(provide("op")).resolves.toEqual({ token: "jwt", nonce: "n", fpToken: "op" });
+    for (const bad of ["x".repeat(6_001), "", 7, null]) await expect(provide(bad)).resolves.toEqual({ token: "jwt", nonce: "n" });
+  });
+
   it("401/403 is signed out; no access token makes no request", async () => {
     await expect(mintFromEndpoint("/api/bmai/identity", { fetch: fakeFetch(401, {}) })({ nonce: "n", reason: "launch" })).resolves.toBeNull();
     await expect(mintFromEndpoint("/api/bmai/identity", { fetch: fakeFetch(403, {}) })({ nonce: "n", reason: "launch" })).resolves.toBeNull();

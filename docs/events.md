@@ -16,7 +16,7 @@ Listeners are typed (`BusymateChatEvents`). A throwing listener is logged and ne
 | `navigate` | `{ href }` | A reply linked to a page on your origin. |
 | `signInRequest` | `{ url }` | The chat's "Sign in" asked for your login. |
 | `sessionEnded` | `{ sessionId? }` | The chat says its session is over (gate your own "ask" buttons on it). |
-| `error` | `{ code, message }` | `origin_not_allowed` (preflight), `frame_silent` (an open chat said nothing for 12 s), `invalid_option`. |
+| `error` | `{ code, message }` | `origin_not_allowed` (preflight), `frame_silent` (an open chat said nothing for 12 s, or for 3 s after its frame loaded when the chat origin could not be reached), `invalid_option`. |
 
 ## Link status
 
