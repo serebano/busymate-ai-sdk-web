@@ -21,5 +21,6 @@ export async function loadPageTools(origin: string): Promise<PageToolsRuntime> {
   } catch {
     // the hint is best effort; import() below works without it
   }
-  return (await import(/* @vite-ignore */ url)) as PageToolsRuntime;
+  // A runtime URL: these marks tell webpack, Turbopack and Vite to leave the import to the browser (check:dist holds them).
+  return (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ /* @vite-ignore */ url)) as PageToolsRuntime;
 }

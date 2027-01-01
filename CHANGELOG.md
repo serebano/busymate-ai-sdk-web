@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- **Next.js builds again, with Turbopack and with webpack** (#36): the `import()` that loads the page-tools runtime from the chat origin now carries `webpackIgnore`, `turbopackIgnore` and `@vite-ignore` in the ESM, CommonJS and script-tag builds. Before, `next build --turbopack` failed with `Module not found: Can't resolve <dynamic>` on any page that imported the package, and `registerPageTools()` could not load the runtime in a webpack build. `npm run check:dist` fails when a mark is lost.
+- No API change. No change to `CONTRACT-v1.md`, `contract.json` or `src/wire.ts`.
+
 ## 0.4.1
 
 - **Opener bubbles read on any page background** (busymate-ai-src#7676): the bubbles, the quick-reply chips and the dismiss button now wear one soft elevation, a hairline ring, a tight contact shadow and a soft ambient one (`0 0 0 1px #0002, 0 1px 2px #0002, 0 6px 20px #0002`), the same value as the hosted website widget. A white bubble no longer melts into a white or light page. The unread badge gets the widget's 2px white ring. Shadows only: no layout change (the bubbles still end 12px over the launcher), no new request, no asset.

@@ -3,10 +3,12 @@
 //  - the ESM and CommonJS builds import under plain Node (no DOM: the SSR case)
 //    and expose the same API;
 //  - the script-tag build defines `window.BusymateAIWeb` and nothing else global;
-//  - every build reports the package version.
-import { readFileSync } from "node:fs";
+//  - every build reports the package version;
+//  - every `import()` of a runtime URL carries the webpack, Turbopack and Vite marks.
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
+import { IMPORT_MARKS, VARIABLE_IMPORT } from "./import-marks.mjs";
 
 const root = new URL("../", import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
@@ -16,6 +18,19 @@ const fail = (message) => {
 };
 
 if (Object.keys(pkg.dependencies ?? {}).length) fail("runtime dependencies are not allowed");
+
+// A lost mark breaks a consumer's Next.js build. The page-tools builds must hold a marked import.
+const marked = [];
+for (const file of readdirSync(new URL("dist/", root)).filter((f) => /\.c?js$/.test(f))) {
+  for (const [, comments] of readFileSync(new URL(`dist/${file}`, root), "utf8").matchAll(VARIABLE_IMPORT)) {
+    const lost = IMPORT_MARKS.filter((mark) => !comments.includes(mark));
+    if (lost.length) fail(`dist/${file} has an import() of a runtime URL without ${lost.join(" ")}`);
+    marked.push(file);
+  }
+}
+for (const file of ["index.js", "index.cjs", "busymate-ai-web.iife.js"]) {
+  if (!marked.includes(file)) fail(`dist/${file} has no marked import() of the page-tools runtime`);
+}
 
 const esm = await import(new URL("dist/index.js", root).href);
 const cjs = createRequire(import.meta.url)("../dist/index.cjs");
