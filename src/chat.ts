@@ -148,7 +148,7 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     const target = iframe?.contentWindow;
     if (!target) return;
     target.postMessage(message, origin!);
-    if (message.type === HOST_MESSAGE.identity) link.offerPosted();
+    if (message.type === HOST_MESSAGE.identity) link.offerPosted(message.token as string);
   }
 
   /** Every host → frame command takes this one seam: now when the frame listens, else queued. */
@@ -458,10 +458,11 @@ export function createBusymateChat(options: BusymateChatOptions): BusymateChat {
     if (type.startsWith("busymate.") || isFrameMessageType(type)) emitter.emit("message", { type, data });
     switch (type) {
       case FRAME_MESSAGE.ready: {
-        flushQueue();
         const visitorKind = typeof data.visitorKind === "string" ? data.visitorKind : "anonymous";
         const displayClaims = data.displayClaims && typeof data.displayClaims === "object" ? (data.displayClaims as Record<string, unknown>) : undefined;
+        // The verdict first: an identity still queued is not part of it.
         link.ready(visitorKind);
+        flushQueue();
         emitter.emit("ready", displayClaims ? { visitorKind, displayClaims } : { visitorKind });
         return;
       }

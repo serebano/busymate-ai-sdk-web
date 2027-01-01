@@ -18,7 +18,7 @@
   },
   "runtimeDependencies": 0,
   "files": {
-    "CONTRACT-v1.md": "781241c04f591c6109daaab3e9cff6d0a7c6b2db99c68688d1dfd5a650b5f9d7",
+    "CONTRACT-v1.md": "1d25d1958a65e8ce69148cc615880c2bfa2a43791e9e18475df42315cc02946f",
     "contract.json": "4c764c5f10194fd15bd63cb600072bdb44c7c67f8e12adf945bd2488bc0aee57",
     "src/wire.ts": "98c0b6aa9fe4cf75bf7edb9c3a8a204caeb1853ff3f14ef6a1531a4b80b3aaa7"
   }

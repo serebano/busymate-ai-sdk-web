@@ -406,13 +406,99 @@ describe("the limit on an offered identity", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("a verified chat that answers a refresh with nothing stays linked, never not_verified", async () => {
-    const { chat, frame } = await offered();
+  /** A token shaped like a JWT (base64url, no padding); `n` makes each mint new. */
+  const jwt = (sub: string, n = 0) =>
+    `h.${btoa(JSON.stringify({ iss: "https://acme.example", sub, n })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.s`;
+  const linked = { state: "linked", reason: "identified" };
+
+  /** A chat that verified `person-a`; `become` changes who the provider mints for (`null` = an opaque token). */
+  async function verified() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let who: string | null = "person-a?>";
+    let n = 0;
+    chat = createBusymateChat({
+      assistant: "acme",
+      getIdentity: async ({ nonce }) => ({ token: who === null ? `opaque-${++n}` : jwt(who, ++n), nonce }),
+    });
+    chat.mount();
+    const frame = fakeFrame();
+    frame.say(ask);
+    await flush(10);
     frame.say({ ...ready, visitorKind: "identified" });
+    const become = (next: string | null) => {
+      who = next;
+    };
+    return { chat, frame, become };
+  }
+
+  it("the same person, unanswered refresh: stays linked and says only what is known", async () => {
+    const { chat } = await verified();
     const seen = statuses(chat);
     await chat.identityChanged();
     vi.advanceTimersByTime(VERIFY_GRACE_MS);
-    expect(chat.linkStatus).toMatchObject({ state: "linked", reason: "identified", source: "sdk" });
+    expect(chat.linkStatus).toMatchObject({ ...linked, source: "sdk", detail: "no answer to the refresh; last verified identity" });
     expect(seen.map((s) => s.reason)).not.toContain("not_verified");
+  });
+
+  it.each(["identify", "identityChanged"])("another person through %s, chat silent: never linked, never named", async (how) => {
+    const { chat, become } = await verified();
+    const seen = statuses(chat);
+    become("person-b");
+    if (how === "identify") chat.identify({ token: jwt("person-b"), nonce: "n" });
+    else await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+    // The first entry is the current status, replayed on subscribe: person-a, linked.
+    expect(seen.slice(1).map((s) => s.state)).not.toContain("linked");
+    expect(JSON.stringify(seen)).not.toMatch(/person-|acme\.example/);
+  });
+
+  it("another person who is only slow is linked by the later ready", async () => {
+    const { chat, frame, become } = await verified();
+    become("person-b");
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    frame.say({ ...ready, visitorKind: "identified" });
+    expect(chat.linkStatus).toMatchObject(linked);
+    // ... and is now the person a silent refresh keeps.
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(linked);
+  });
+
+  it("an unreadable token is nobody: not_verified on silence", async () => {
+    const { chat, become } = await verified();
+    become(null);
+    await chat.identityChanged();
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it("another person queued behind the launch is not covered by its ready", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    chat = createBusymateChat({ assistant: "acme", getIdentity: async ({ nonce }) => ({ token: jwt("person-a"), nonce }) });
+    chat.mount();
+    const frame = fakeFrame();
+    frame.say(ask);
+    await flush(10);
+    chat.identify({ token: jwt("person-b"), nonce: "n" });
+    frame.say({ ...ready, visitorKind: "identified" });
+    expect(frame.sent("busymate.ai.v1.identity")).toHaveLength(2);
+    expect(chat.linkStatus).toMatchObject({ state: "linking", reason: "identity_offered" });
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
+  });
+
+  it.each<[string, (c: BusymateChat) => unknown]>([
+    ["sign-out", (c) => c.signedOut()],
+    ["switch", (c) => c.switchAccount(null)],
+    ["remount", (c) => (c.unmount(), c.mount())],
+  ])("who was verified is forgotten on %s", async (_name, forget) => {
+    const { chat } = await verified();
+    await forget(chat);
+    chat.identify({ token: jwt("person-a?>", 99), nonce: "n" });
+    fakeFrame().say({ type: "busymate.ai.v1.resizable_request" });
+    vi.advanceTimersByTime(VERIFY_GRACE_MS);
+    expect(chat.linkStatus).toMatchObject(notVerified);
   });
 });

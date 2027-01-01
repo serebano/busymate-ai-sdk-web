@@ -82,7 +82,7 @@ Every step is reported as a [link status](events.md#link-status) with a stable `
 | `failed · nonce_mismatch` | Your endpoint did not echo the nonce it was given. |
 | `failed · invalid_identity` | Your provider returned something other than `{ token, nonce }`. |
 | `failed · mint_timeout` | Your provider never settled (15 s). |
-| `failed · not_verified` | The chat received the token and did not confirm it within 6 s, usually because the hosted verifier refused it: wrong `iss`/`aud`/workspace claim, unknown `kid`, an expired token or clock skew. A refresh of an already linked chat never reports this. Open the conversation in the Console: its account-linking timeline names the reason. |
+| `failed · not_verified` | The chat received the token and did not confirm it within 6 s, usually because the hosted verifier refused it: wrong `iss`/`aud`/workspace claim, unknown `kid`, an expired token or clock skew. A refresh for the same person (same `iss` and `sub`) never reports this: if the chat does not answer it, the status stays `linked`. Open the conversation in the Console: its account-linking timeline names the reason. |
 | `failed · origin_not_allowed` | Add this page's origin to Console › Integration › allowed origins. |
 | `failed · <code>` (`source: "frame"`) | A reason reported by the hosted verifier itself: see [Frame reason codes](#frame-reason-codes). |
 

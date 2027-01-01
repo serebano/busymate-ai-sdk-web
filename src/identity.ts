@@ -45,6 +45,16 @@ export function cleanIdentity({ token, nonce, fpToken }: { token: string; nonce:
   return typeof fpToken === "string" && fpToken && fpToken.length <= OPERATOR_TOKEN_MAX ? { token, nonce, fpToken } : { token, nonce };
 }
 
+/** Who a token is about (`iss` + `sub`), unverified and only to tell one person from another; `null` if unreadable. */
+function personOf(token: string): string | null {
+  try {
+    const { iss, sub } = JSON.parse(atob((token.split(".")[1] ?? "").replace(/-/g, "+").replace(/_/g, "/"))) as { iss?: unknown; sub?: unknown };
+    return typeof iss === "string" && iss && typeof sub === "string" && sub ? JSON.stringify([iss, sub]) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** An error your provider may throw to name the failure (`err.code`). */
 export class IdentityError extends Error {
   constructor(readonly code: "mint_failed" | "nonce_mismatch" | "invalid_identity" | "not_signed_in", message?: string) {
@@ -74,8 +84,9 @@ export class IdentityLink {
   private currentToken: string | null = null;
   private parkedAsk: { reason: IdentityAskReason; deadlineAt?: number } | null = null;
   private verifyTimer: unknown = null;
-  /** The chat said it holds a verified identity. */
-  private verified = false;
+  /** Who the identity last sent to the frame is, and who the chat last verified. Compared, never reported. */
+  private offeredPerson: string | null = null;
+  private verifiedPerson: string | null = null;
   private statusValue: LinkStatus;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -122,6 +133,7 @@ export class IdentityLink {
     if (!identity || identity.fpToken) return null;
     this.launchIdentity = null;
     this.currentToken = identity.token;
+    this.sent(identity.token);
     this.setStatus("linking", "identity_offered", "sdk", "carried on the frame URL fragment");
     return identity;
   }
@@ -129,13 +141,17 @@ export class IdentityLink {
   /** The frame document was replaced: it holds no identity until it asks or is offered one. */
   frameReplaced(): void {
     this.currentToken = null;
-    this.verified = false;
+    this.forgetPersons();
     this.cancelVerify();
   }
 
   /** An offered identity reached the frame (not merely queued): the chat now has `VERIFY_GRACE_MS` to answer. */
-  offerPosted(): void {
-    if (!this.disposed) this.startVerify();
+  offerPosted(token: string): void {
+    if (this.disposed) return;
+    this.sent(token);
+    this.startVerify();
+    // A queued offer can leave after the chat's `ready` already moved the status.
+    this.setStatus("linking", "identity_offered", "sdk");
   }
 
   setProvider(provider: IdentityProvider | null, account?: (() => string | null | undefined) | null): void {
@@ -271,7 +287,7 @@ export class IdentityLink {
 
   /** The chat posted `ready` with the session's visitor kind. */
   ready(visitorKind: string): void {
-    this.verified = visitorKind === "identified";
+    this.verifiedPerson = visitorKind === "identified" ? this.offeredPerson : null;
     // A held identity the frame never asked for is offered now.
     const held = this.launchIdentity;
     if (held) {
@@ -301,13 +317,13 @@ export class IdentityLink {
     if (typeof outcome !== "string") return;
     if (outcome === "identified") return this.ready("identified");
     if (outcome === "anonymous") {
-      this.verified = false;
+      this.verifiedPerson = null;
       this.cancelVerify();
       if (this.statusValue.state !== "failed") this.setStatus("unlinked", "anonymous", "frame");
       return;
     }
     if (outcome.startsWith("rejected:")) {
-      this.verified = false;
+      this.verifiedPerson = null;
       this.cancelVerify();
       const code = outcome.slice("rejected:".length) || "rejected";
       this.setStatus("failed", code, "frame", outcome);
@@ -411,7 +427,7 @@ export class IdentityLink {
     this.launchIdentity = null;
     this.nextGeneration();
     this.cancelVerify();
-    this.verified = false;
+    this.forgetPersons();
     this.options.send({ type: HOST_MESSAGE.identityRevoked, v: 1, reason });
     this.currentToken = null;
     this.setStatus("unlinked", reason, "sdk");
@@ -427,8 +443,8 @@ export class IdentityLink {
       this.verifyTimer = null;
       const { state, reason } = this.statusValue;
       if (state !== "linking" || reason !== "identity_offered") return;
-      // A chat that already holds a verified identity answers a good refresh with nothing.
-      if (this.verified) return this.setStatus("linked", "identified", "sdk", "the chat kept the identity it had verified");
+      // The chat answers a good refresh of the person it verified with nothing.
+      if (this.verifiedPerson) return this.setStatus("linked", "identified", "sdk", "no answer to the refresh; last verified identity");
       this.setStatus(
         "failed",
         "not_verified",
@@ -436,6 +452,16 @@ export class IdentityLink {
         "an identity was offered and the chat did not confirm it: check the token claims, your JWKS and clock skew (Console linking timeline)",
       );
     }, VERIFY_GRACE_MS);
+  }
+
+  /** An identity left for the frame: the verdict on anyone else no longer stands. */
+  private sent(token: string): void {
+    this.offeredPerson = personOf(token);
+    if (this.offeredPerson !== this.verifiedPerson) this.verifiedPerson = null;
+  }
+
+  private forgetPersons(): void {
+    this.offeredPerson = this.verifiedPerson = null;
   }
 
   private cancelVerify(): void {
