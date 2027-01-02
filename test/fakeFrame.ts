@@ -11,6 +11,8 @@ export interface FakeFrame {
   sent(type: string): Record<string, unknown>[];
   /** Post a frame → host message as the hosted chat would. */
   say(data: Record<string, unknown>, from?: { origin?: string; source?: unknown }): void;
+  /** What a browser answers for `contentDocument`: its own empty page until the chat page's response arrives, then null. */
+  arrive(): void;
 }
 
 /** Attach a fake hosted chat to the chat's iframe: captures host → frame posts, delivers frame → host messages. */
@@ -25,6 +27,8 @@ export function fakeFrame(): FakeFrame {
     }),
   };
   Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => win });
+  let page: { URL: string } | null = { URL: "about:blank" };
+  Object.defineProperty(iframe, "contentDocument", { configurable: true, get: () => page });
   return {
     iframe,
     posts,
@@ -37,6 +41,9 @@ export function fakeFrame(): FakeFrame {
         source: { value: from.source ?? win },
       });
       window.dispatchEvent(event);
+    },
+    arrive() {
+      page = null;
     },
   };
 }

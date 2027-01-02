@@ -17,7 +17,7 @@ Creating a chat validates the options and touches no DOM (safe during SSR). Call
 | `getIdentity` | Your identity provider, see [identity](identity.md). Set or replace later with `setIdentityProvider()`. |
 | `account` | Optional `() => string \| null`: your page's current account id (null = signed out). Read in memory only, never sent. A change between the chat's asks withdraws the previous person's chat first. |
 | `consent` | `"wait"` keeps the durable visitor cookie in memory until `releaseConsent()` (your CMP). Default: written on the first open. |
-| `preflight` | Default `true`: on the first open (inline: at mount) ask `/api/embed-status` whether this page may frame the chat; `false` reports `origin_not_allowed`. |
+| `preflight` | Default `true`: on the first open (inline: at mount) ask `/api/embed-status` whether this page may frame the chat; a `false` answer reports `origin_not_allowed`. With `preflight: false` the SDK also does not watch for a silent frame (no `frame_silent`, no `frameSlow`). |
 | `openOnMount` | Open on mount. Default: re-open when the panel was open on the previous page of this tab. |
 | `onSignInRequest(url)` | The chat's "Sign in" asked to send the visitor to your login. Return `true` when you handled it (for example a modal, then `identityChanged()`). Default: navigate this tab to the `https` URL with `return_to` set to this page. |
 | `onNavigate(href)` | A reply linked to a page on your own origin. Return `true` when your router handled it. Default: `history.pushState` + `popstate` + a `busymate:hostnavigate` window event, then a normal navigation if nothing changed within 300 ms. On phones the panel closes first. |
